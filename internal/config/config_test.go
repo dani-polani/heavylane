@@ -15,6 +15,7 @@ project = "shop"
 prepare = "npm ci"
 pass_env = ["SPEC", "MISSING"]
 artifacts = ["test-results"]
+here = '.* --update'
 
 [env]
 PORT = "{port}"
@@ -80,7 +81,7 @@ func TestTheWholeCommandHasToMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	for command, want := range map[string]string{
-		"npm test": "unit", "npm run test cart": "unit", "make e2e-other": "", "make e2e; rm x": "", "echo make e2e": "",
+		"npm test": "unit", "npm run test cart": "unit", "make e2e-other": "", "make e2e; ls": "", "npm test cart --update": "", "echo make e2e": "",
 	} {
 		check, _ := project.Find(strings.Fields(command))
 		if check.Name != want {

@@ -37,9 +37,11 @@ type Request struct {
 	Op      Op     `json:"op"`
 	Project string `json:"project,omitempty"`
 	Key     string `json:"key,omitempty"`
-	Job     *Job   `json:"job,omitempty"`
-	Run     int    `json:"run,omitempty"`
-	Offset  int64  `json:"offset,omitempty"`
+	// Format is the hash function of the project's repository, sent with OpOpen.
+	Format string `json:"format,omitempty"`
+	Job    *Job   `json:"job,omitempty"`
+	Run    int    `json:"run,omitempty"`
+	Offset int64  `json:"offset,omitempty"`
 }
 
 // Job is one command to run on one state of a project's code, with what it may use.
@@ -49,7 +51,8 @@ type Job struct {
 	Check string `json:"check"`
 	// Label says whose run this is in lists: the branch it was sent from.
 	Label string `json:"label"`
-	// Commit holds the code, and Tree is the hash of its files alone.
+	// Commit holds the code, Ref names it on the worker, and Tree is the hash of its files alone.
+	Ref    string            `json:"ref"`
 	Commit string            `json:"commit"`
 	Tree   string            `json:"tree"`
 	Dir    string            `json:"dir"`
@@ -63,6 +66,14 @@ type Job struct {
 	CPUs     int           `json:"cpus"`
 	Memory   int64         `json:"memory"`
 	Timeout  time.Duration `json:"timeout"`
+}
+
+// Format tells the hash function of a repository by one of its hashes.
+func Format(hash string) string {
+	if len(hash) == sha256.Size*2 {
+		return "sha256"
+	}
+	return "sha1"
 }
 
 // Key names everything the outcome of a job depends on. Two jobs with one key are the same check of

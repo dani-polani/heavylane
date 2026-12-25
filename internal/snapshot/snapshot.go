@@ -4,6 +4,7 @@ package snapshot
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,9 @@ type Snapshot struct {
 	Branch string
 	Commit string
 	Tree   string
+	// Ref keeps the commit alive in the worker's repository until its run is forgotten. No two
+	// snapshots share one, even of the same files.
+	Ref string
 }
 
 // Root returns the top folder of the repository around dir.
@@ -63,17 +67,14 @@ func Take(dir string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{Root: root, Dir: filepath.Clean("./" + below), Branch: branch, Commit: commit, Tree: tree}, nil
+	return Snapshot{Root: root, Dir: filepath.Clean("./" + below), Branch: branch, Commit: commit, Tree: tree, Ref: "refs/heavylane/" + rand.Text()}, nil
 }
 
-// Push sends the snapshot to a repository on the worker, under a ref of its own.
+// Push sends the snapshot to a repository on the worker.
 func (snapshot Snapshot) Push(remote string) error {
-	_, err := git(snapshot.Root, nil, "push", "--quiet", "--no-verify", remote, snapshot.Commit+":"+Ref(snapshot.Commit))
+	_, err := git(snapshot.Root, nil, "push", "--quiet", "--no-verify", remote, snapshot.Commit+":"+snapshot.Ref)
 	return err
 }
-
-// Ref keeps a commit alive in the worker's repository until its run is forgotten.
-func Ref(commit string) string { return "refs/heavylane/" + commit }
 
 // copyIndex starts from the author's index, so git rehashes only the files that changed since.
 func copyIndex(root string) (string, error) {

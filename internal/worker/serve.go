@@ -55,7 +55,7 @@ func (client *client) answer() error {
 	worker := client.worker
 	switch request.Op {
 	case proto.OpOpen:
-		repository, err := worker.ensureRepository(request.Project)
+		repository, err := worker.ensureRepository(request.Project, request.Format)
 		if err != nil {
 			return client.refuse(err)
 		}

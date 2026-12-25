@@ -40,16 +40,20 @@ func expand(text string, lane int, job proto.Job) string {
 	})
 }
 
-func (worker *Worker) repository(project string) string {
-	return filepath.Join(worker.root, "repos", project+".git")
+func (worker *Worker) repository(project, format string) string {
+	name := project + ".git"
+	if format != "sha1" {
+		name = project + "." + format + ".git"
+	}
+	return filepath.Join(worker.root, "repos", name)
 }
 
-func (worker *Worker) ensureRepository(project string) (string, error) {
-	repository := worker.repository(project)
+func (worker *Worker) ensureRepository(project, format string) (string, error) {
+	repository := worker.repository(project, format)
 	if _, err := os.Stat(repository); err == nil {
 		return repository, nil
 	}
-	return repository, git("", "init", "--quiet", "--bare", repository)
+	return repository, git("", "init", "--quiet", "--bare", "--object-format="+format, repository)
 }
 
 // checkout puts the job's files into the lane's folder of the project. What git ignores stays
@@ -57,7 +61,7 @@ func (worker *Worker) ensureRepository(project string) (string, error) {
 func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
 	folder := filepath.Join(worker.root, "lanes", job.Project, strconv.Itoa(lane))
 	if _, err := os.Stat(filepath.Join(folder, ".git")); err != nil {
-		if err := git(worker.repository(job.Project), "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit); err != nil {
+		if err := git(worker.repository(job.Project, proto.Format(job.Commit)), "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit); err != nil {
 			return "", err
 		}
 	}

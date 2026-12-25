@@ -26,7 +26,10 @@ type Project struct {
 	Prepare string            `toml:"prepare"`
 	Env     map[string]string `toml:"env"`
 	// PassEnv names the variables taken from the client's environment when they are set there.
-	PassEnv   []string `toml:"pass_env"`
+	PassEnv []string `toml:"pass_env"`
+	// Here matches the commands that change files in the working folder, such as a linter that
+	// fixes what it finds. They stay on the client's machine even when a check matches.
+	Here      Pattern  `toml:"here"`
 	Artifacts []string `toml:"artifacts"`
 	Checks    []Check  `toml:"check"`
 }
@@ -93,9 +96,12 @@ func (project Project) validate() error {
 	return nil
 }
 
-// Find returns the first check the command matches.
+// Find returns the first check the command matches, unless it has to run here.
 func (project Project) Find(argv []string) (Check, bool) {
 	command := strings.Join(argv, " ")
+	if project.Here.Regexp != nil && project.Here.MatchString(command) {
+		return Check{}, false
+	}
 	for _, check := range project.Checks {
 		if check.Match.MatchString(command) {
 			return check, true

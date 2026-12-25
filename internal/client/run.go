@@ -58,7 +58,7 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	}
 	root, err := snapshot.Root(".")
 	if err != nil {
-		return 1, err
+		return here("%v", err)
 	}
 	project, err := config.LoadProject(root)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -69,14 +69,15 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	}
 	check, found := project.Find(options.Argv)
 	if !found {
-		return here("no check in %s matches %q", config.ProjectFile, strings.Join(options.Argv, " "))
+		return here("%s doesn't send %q there", config.ProjectFile, strings.Join(options.Argv, " "))
 	}
 	taken, err := snapshot.Take(".")
 	if err != nil {
 		return 1, err
 	}
 	job := project.Job(check, options.Argv, os.LookupEnv)
-	job.Label, job.Dir, job.Commit, job.Tree = taken.Branch, taken.Dir, taken.Commit, taken.Tree
+	job.Label, job.Dir = taken.Branch, taken.Dir
+	job.Ref, job.Commit, job.Tree = taken.Ref, taken.Commit, taken.Tree
 	if options.Priority != nil {
 		job.Priority = *options.Priority
 	}
@@ -99,7 +100,7 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 // prepare finds a run that already answers for the job, or sends the code for a new one. It returns
 // that run's number, zero for a new one, and the request that follows it.
 func prepare(settings config.Client, taken snapshot.Snapshot, job proto.Job, again bool, terminal Terminal) (int, proto.Request, error) {
-	opened, err := ask(settings, proto.Request{Op: proto.OpOpen, Project: job.Project, Key: job.Key()})
+	opened, err := ask(settings, proto.Request{Op: proto.OpOpen, Project: job.Project, Key: job.Key(), Format: proto.Format(job.Tree)})
 	if err != nil {
 		return 0, proto.Request{}, err
 	}

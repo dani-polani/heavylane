@@ -31,7 +31,7 @@ Many projects wrap this in a script of their own. Use the project's script when 
 | --- | --- |
 | the command's own | the check ran |
 | 124 | stopped at its time limit |
-| 75 | the worker didn't take it: it can't be reached, or no check in the settings matches. Run it here. |
+| 75 | the worker didn't take it: it can't be reached, or the settings don't send this command there. Run it here. |
 | 130 | stopped by you |
 
 ## Look at the queue
@@ -59,6 +59,8 @@ prepare = "npm ci --prefer-offline"
 artifacts = ["test-results"]
 # Variables taken from the client's environment.
 pass_env = ["SPEC"]
+# Commands that change files here never go to the worker, even when a check below matches them.
+here = '.* (--fix|--update)( .*)?'
 
 [env]
 # Runs go side by side, each in a lane: a checkout and a block of 100 ports of its own.
@@ -79,4 +81,4 @@ env = { WORKERS = "{cpus}" }
 ```
 
 A command whose result is files you need here (a build to serve, generated code) doesn't belong in
-the settings: only the artifacts of a failed run come back.
+the checks: only the artifacts of a failed run come back.

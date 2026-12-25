@@ -1,0 +1,60 @@
+package worker
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dani-polani/heavylane/internal/proto"
+	"github.com/dani-polani/heavylane/internal/queue"
+)
+
+func TestForgetsOldRunsWithTheirCode(t *testing.T) {
+	root := t.TempDir()
+	worker, err := New(Settings{Name: "heavylane-store-test", Root: root, Capacity: queue.Capacity{CPUs: 1, Memory: 1}, Keep: time.Hour})
+	if err != nil {
+		t.Skip("needs a systemd user session")
+	}
+	repository, err := worker.ensureRepository("shop", "sha1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := strings.TrimSpace(run(t, repository, "hash-object", "-t", "tree", "-w", "/dev/null"))
+	commit := strings.TrimSpace(run(t, repository, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit-tree", tree, "-m", "files"))
+	for _, ref := range []string{"refs/heavylane/old", "refs/heavylane/new"} {
+		run(t, repository, "update-ref", ref, commit)
+		if _, err := worker.submit(proto.Job{Project: "shop", Commit: commit, Ref: ref, CPUs: 1, Memory: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	worker.finish(worker.runs[1], proto.Passed, 0, "")
+	worker.finish(worker.runs[2], proto.Passed, 0, "")
+	worker.runs[1].Finished = now.Add(-2 * time.Hour)
+
+	if err := worker.forget(now); err != nil {
+		t.Fatal(err)
+	}
+	if refs := strings.TrimSpace(run(t, repository, "for-each-ref", "--format=%(refname)")); refs != "refs/heavylane/new" {
+		t.Errorf("refs left: %s", refs)
+	}
+	if _, err := os.Stat(worker.folder(1)); !os.IsNotExist(err) {
+		t.Error("the old run's folder is still there")
+	}
+	if len(worker.list()) != 1 {
+		t.Errorf("%d runs left, want 1", len(worker.list()))
+	}
+}
+
+func run(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	command := exec.Command("git", args...)
+	command.Dir = dir
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
+	}
+	return string(output)
+}

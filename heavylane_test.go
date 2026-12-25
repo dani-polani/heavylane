@@ -62,6 +62,12 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
+	return newBenchHashing(t, "sha1")
+}
+
+// newBenchHashing starts from a repository with the given hash function.
+func newBenchHashing(t *testing.T, format string) *bench {
+	t.Helper()
 	if exec.Command("systemctl", "--user", "show-environment").Run() != nil {
 		t.Skip("needs a systemd user session")
 	}
@@ -81,7 +87,7 @@ func newBench(t *testing.T) *bench {
 
 	bench.write(filepath.Join(bench.repository, ".heavylane.toml"), projectSettings, 0o600)
 	bench.write(filepath.Join(bench.repository, ".gitignore"), "results\n", 0o600)
-	bench.command(bench.repository, "git", "init", "--quiet", "-b", "main")
+	bench.command(bench.repository, "git", "init", "--quiet", "-b", "main", "--object-format="+format)
 	bench.command(bench.repository, "git", "add", ".")
 	bench.command(bench.repository, "git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "first")
 	bench.startWorker()
@@ -223,6 +229,13 @@ func TestRunsOnTheFilesAsTheyAreAndAnswersForThemAgain(t *testing.T) {
 	changed.expect(t, "prepared\nbye lane 0 port 21005\n", "run 3 passed")
 }
 
+func TestTakesARepositoryThatHashesWithSHA256(t *testing.T) {
+	bench := newBenchHashing(t, "sha256")
+	run := bench.start("", "bash", "-c", "git rev-parse --show-object-format")
+	run.wait(t, 0)
+	run.expect(t, "prepared\nsha256\n", "run 1 passed")
+}
+
 func TestAFailureKeepsItsCodeAndBringsItsArtifacts(t *testing.T) {
 	bench := newBench(t)
 	bench.write(filepath.Join(bench.repository, "results", "old"), "from before", 0o600)
@@ -280,6 +293,18 @@ func TestRunsWaitForRoomAndStopWhenTold(t *testing.T) {
 	}
 }
 
+func TestTakesManyRunsOfTheSameFilesAtOnce(t *testing.T) {
+	bench := newBench(t)
+	var runs []*run
+	for number := range 6 {
+		runs = append(runs, bench.start("", "bash", "-c", fmt.Sprintf("echo %d", number)))
+	}
+	for number, run := range runs {
+		run.wait(t, 0)
+		run.expect(t, fmt.Sprintf("prepared\n%d\n", number))
+	}
+}
+
 func TestSurvivesALostConnectionAndARestart(t *testing.T) {
 	bench := newBench(t)
 	gate := filepath.Join(bench.home, "gate")
@@ -308,7 +333,7 @@ func TestSaysWhenACommandShouldRunHere(t *testing.T) {
 	bench := newBench(t)
 	unknown := bench.start("", "make", "coffee")
 	unknown.wait(t, 75)
-	unknown.expect(t, "", `matches "make coffee"`)
+	unknown.expect(t, "", `doesn't send "make coffee" there`)
 
 	taken := bench.start("", "bash", "-c", "exit 75")
 	taken.wait(t, 1)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/dani-polani/heavylane/internal/proto"
-	"github.com/dani-polani/heavylane/internal/snapshot"
 )
 
 // Every run has a folder: run.json, its log, and the archive of its artifacts.
@@ -80,24 +79,16 @@ func (worker *Worker) note(run int, text string) error {
 
 // forget drops the runs that finished long ago, with the code pushed for them.
 func (worker *Worker) forget(now time.Time) error {
-	kept := map[string]bool{}
-	var old []*tracked
 	for _, run := range worker.runs {
-		if run.State == proto.Finished && now.Sub(run.Finished) > worker.keep {
-			old = append(old, run)
-		} else {
-			kept[run.Job.Commit] = true
+		if run.State != proto.Finished || now.Sub(run.Finished) <= worker.keep {
+			continue
 		}
-	}
-	for _, run := range old {
 		if err := os.RemoveAll(worker.folder(run.ID)); err != nil {
 			return err
 		}
 		delete(worker.runs, run.ID)
-		if !kept[run.Job.Commit] {
-			if err := git(worker.repository(run.Job.Project), "update-ref", "-d", snapshot.Ref(run.Job.Commit)); err != nil {
-				return err
-			}
+		if err := git(worker.repository(run.Job.Project, proto.Format(run.Job.Commit)), "update-ref", "-d", run.Job.Ref); err != nil {
+			return err
 		}
 	}
 	return nil
