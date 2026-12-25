@@ -48,7 +48,8 @@ client needs `git` and `ssh`, with a key the worker accepts.
 Variables every run needs on this worker, such as the path of a browser, go into
 `~/.config/heavylane/worker.env` there, a `NAME=value` a line.
 
-`heavylane guide` prints the guide. Point your coding agents at it.
+`heavylane guide` prints the guide. For coding agents there is a skill in
+[skills/heavylane](skills/heavylane/SKILL.md): link it into their skills folder.
 
 ## When the worker is away
 

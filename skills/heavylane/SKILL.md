@@ -1,0 +1,35 @@
+---
+name: heavylane
+description: >-
+  Run heavy checks (test suites, end-to-end tests, type checks, linters) through heavylane, the queue
+  that runs them on another machine. Use before running any such check in a repository with a
+  .heavylane.toml, when output says "heavylane: waiting behind" or "not on the worker", when a check
+  waits or fails on the worker and its log is needed, and when asked to connect a project to the queue.
+---
+
+# Heavylane
+
+One queue runs the heavy checks of every project and agent on another machine, the worker, so the
+machine you work on stays free.
+
+1. Look for the project's own way first: its agent instructions (`AGENTS.md`, `PROJECT.md`,
+   `README.md`) name the script or target that goes through the queue. Use it.
+2. With no such script, run the command yourself: `heavylane run -- <command>`. Exit code 75 means the
+   worker didn't take it. Then run it here, as the project says.
+3. Give it a long timeout or run it in the background. Waiting in the queue is normal: don't start
+   the check again, don't run it past the queue, don't cancel other agents' runs.
+
+`heavylane list` shows the queue, `heavylane log <run>` a run's output.
+
+Read `heavylane guide` before you use `--again` or `--priority`, and before you connect a project. It
+also describes the settings file.
+
+## Connect a project
+
+1. Find the checks that load the machine, and what each writes: only commands whose result is their
+   output and exit code belong on the worker.
+2. Write `.heavylane.toml` as the guide shows. Start with generous limits, run each check twice, and
+   set the limits by the peak heavylane reports.
+3. Make runs independent of each other: ports, databases and container names come from `{port}` and
+   `{lane}`. Start two of the same check at once, with different files, to see that they pass.
+4. Say in the project's agent instructions how checks are run.
