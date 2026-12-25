@@ -34,6 +34,9 @@ type Worker struct {
 	capacity queue.Capacity
 	keep     time.Duration
 
+	// creating is held while a repository or a checkout is made, which git can't do twice at once.
+	creating sync.Mutex
+
 	mutex sync.Mutex
 	// changed is closed and replaced whenever a run changes, which wakes everybody who follows one.
 	changed chan struct{}

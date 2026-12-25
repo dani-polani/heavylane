@@ -49,6 +49,8 @@ func (worker *Worker) repository(project, format string) string {
 }
 
 func (worker *Worker) ensureRepository(project, format string) (string, error) {
+	worker.creating.Lock()
+	defer worker.creating.Unlock()
 	repository := worker.repository(project, format)
 	if _, err := os.Stat(repository); err == nil {
 		return repository, nil
@@ -60,10 +62,8 @@ func (worker *Worker) ensureRepository(project, format string) (string, error) {
 // there from earlier runs, apart from the artifacts, which would pass for this run's.
 func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
 	folder := filepath.Join(worker.root, "lanes", job.Project, strconv.Itoa(lane))
-	if _, err := os.Stat(filepath.Join(folder, ".git")); err != nil {
-		if err := git(worker.repository(job.Project, proto.Format(job.Commit)), "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit); err != nil {
-			return "", err
-		}
+	if err := worker.ensureCheckout(folder, job); err != nil {
+		return "", err
 	}
 	if err := git(folder, "checkout", "--quiet", "--force", "--detach", job.Commit); err != nil {
 		return "", err
@@ -77,6 +77,16 @@ func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
 		}
 	}
 	return folder, nil
+}
+
+func (worker *Worker) ensureCheckout(folder string, job proto.Job) error {
+	worker.creating.Lock()
+	defer worker.creating.Unlock()
+	if _, err := os.Stat(filepath.Join(folder, ".git")); err == nil {
+		return nil
+	}
+	repository := worker.repository(job.Project, proto.Format(job.Commit))
+	return git(repository, "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit)
 }
 
 func git(dir string, args ...string) error {
