@@ -1,0 +1,86 @@
+package worker
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/dani-polani/heavylane/internal/proto"
+)
+
+const (
+	// Each lane has a block of ports, so runs side by side never meet on one.
+	firstPort    = 21000
+	portsPerLane = 100
+)
+
+// freeLane returns the lowest lane no run holds. Low numbers come back often, so their checkouts
+// stay warm: dependencies installed, caches filled.
+func freeLane(taken map[int]bool) int {
+	lane := 0
+	for taken[lane] {
+		lane++
+	}
+	return lane
+}
+
+var placeholder = regexp.MustCompile(`\{(lane|port|cpus)(?:\+(\d+))?\}`)
+
+// expand fills {lane}, {port}, {cpus} and sums such as {port+90} in a setting.
+func expand(text string, lane int, job proto.Job) string {
+	values := map[string]int{"lane": lane, "port": firstPort + lane*portsPerLane, "cpus": job.CPUs}
+	return placeholder.ReplaceAllStringFunc(text, func(match string) string {
+		parts := placeholder.FindStringSubmatch(match)
+		add, _ := strconv.Atoi(parts[2]) // Digits or nothing, by the expression.
+		return strconv.Itoa(values[parts[1]] + add)
+	})
+}
+
+func (worker *Worker) repository(project string) string {
+	return filepath.Join(worker.root, "repos", project+".git")
+}
+
+func (worker *Worker) ensureRepository(project string) (string, error) {
+	repository := worker.repository(project)
+	if _, err := os.Stat(repository); err == nil {
+		return repository, nil
+	}
+	return repository, git("", "init", "--quiet", "--bare", repository)
+}
+
+// checkout puts the job's files into the lane's folder of the project. What git ignores stays
+// there from earlier runs, apart from the artifacts, which would pass for this run's.
+func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
+	folder := filepath.Join(worker.root, "lanes", job.Project, strconv.Itoa(lane))
+	if _, err := os.Stat(filepath.Join(folder, ".git")); err != nil {
+		if err := git(worker.repository(job.Project), "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit); err != nil {
+			return "", err
+		}
+	}
+	if err := git(folder, "checkout", "--quiet", "--force", "--detach", job.Commit); err != nil {
+		return "", err
+	}
+	if err := git(folder, "clean", "-ffd", "--quiet"); err != nil {
+		return "", err
+	}
+	for _, artifact := range job.Artifacts {
+		if err := os.RemoveAll(filepath.Join(folder, artifact)); err != nil {
+			return "", err
+		}
+	}
+	return folder, nil
+}
+
+func git(dir string, args ...string) error {
+	command := exec.Command("git", args...)
+	command.Dir = dir
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}

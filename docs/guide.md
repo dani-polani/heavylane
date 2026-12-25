@@ -1,0 +1,82 @@
+# Running heavy checks with heavylane
+
+Heavylane runs a project's heavy checks (test suites, type checks, builds made only to test) on
+another machine, the worker. Everyone's checks share one queue there: every project, every
+worktree, every coding agent. The machine you work on stays free.
+
+## Run a check
+
+    heavylane run -- make e2e
+
+Many projects wrap this in a script of their own. Use the project's script when it has one.
+
+- **What runs.** The files as they are on disk now, uncommitted changes and new files included.
+  Files git ignores, such as `.env`, stay here. You can go on editing while the check runs: it has
+  its own copy.
+- **What you see.** The command's output, as if it ran here, and its exit code. Heavylane's own
+  words go to stderr and start with `heavylane:`.
+- **How long to wait.** The command returns when the check ends, so give it a long timeout or run it
+  in the background. While the check waits in the queue it says what is ahead. Waiting is normal.
+  Don't start the same check again or run it here to go around the queue.
+- **After a failure.** The files the check left (traces, screenshots) are put where the command
+  would have left them here.
+- **The same code twice.** When these files already passed the same command, the earlier output comes
+  back at once. `--again` runs it anew, for example to look for a test that fails now and then.
+- **Stopping.** Ctrl-C or SIGTERM stops the check on the worker too. A broken connection doesn't:
+  the client gets back to the run by itself.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| the command's own | the check ran |
+| 124 | stopped at its time limit |
+| 75 | the worker didn't take it: it can't be reached, or no check in the settings matches. Run it here. |
+| 130 | stopped by you |
+
+## Look at the queue
+
+    heavylane list          # what runs, what waits, what finished last
+    heavylane log 41        # a run's output, also while it runs
+    heavylane cancel 41     # stop a run; only your own, others may be waiting for it
+
+## Priorities
+
+`--priority high` (or `HEAVYLANE_PRIORITY=high`) is for a check somebody waits for before a merge.
+Leave the rest at what the project's settings say. A run that waits rises by one priority every ten
+minutes.
+
+## Settings of a project
+
+`.heavylane.toml` in the root of the repository says which commands the worker takes:
+
+```toml
+project = "shop"
+# Run before every command, in the project's root. The checkout is kept between runs, ignored
+# files with it, so installing dependencies again takes a moment.
+prepare = "npm ci --prefer-offline"
+# What a failed run sends back.
+artifacts = ["test-results"]
+# Variables taken from the client's environment.
+pass_env = ["SPEC"]
+
+[env]
+# Runs go side by side, each in a lane: a checkout and a block of 100 ports of its own.
+APP_PORT = "{port}"
+DATABASE_PORT = "{port+90}"
+DATABASE_CONTAINER = "shop-db-{lane}"
+
+[[check]]
+name = "e2e"
+# A regular expression for the whole command. The first check that matches counts.
+match = 'make e2e( .*)?'
+# What a run may use. It starts when this much is free, and can't take more.
+cpus = 8
+memory = "12G"
+timeout = "25m"
+priority = "low"
+env = { WORKERS = "{cpus}" }
+```
+
+A command whose result is files you need here (a build to serve, generated code) doesn't belong in
+the settings: only the artifacts of a failed run come back.

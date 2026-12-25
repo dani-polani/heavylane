@@ -1,0 +1,11 @@
+[Unit]
+Description=Queue of heavy checks
+
+[Service]
+ExecStart=%h/.local/bin/heavylane worker @OPTIONS@
+EnvironmentFile=-%h/.config/heavylane/worker.env
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,275 @@
+// Package worker keeps the queue on the machine that runs the checks.
+package worker
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/dani-polani/heavylane/internal/config"
+	"github.com/dani-polani/heavylane/internal/proto"
+	"github.com/dani-polani/heavylane/internal/queue"
+)
+
+// abandoned is how long a run waits in the queue with nobody following it before it is dropped.
+const abandoned = 10 * time.Minute
+
+type Settings struct {
+	// Name begins the names of the scopes the runs live in.
+	Name     string
+	Root     string
+	Capacity queue.Capacity
+	// Keep is how long a finished run answers for its code and its log can be read.
+	Keep time.Duration
+}
+
+type Worker struct {
+	name     string
+	root     string
+	capacity queue.Capacity
+	keep     time.Duration
+
+	mutex sync.Mutex
+	// changed is closed and replaced whenever a run changes, which wakes everybody who follows one.
+	changed chan struct{}
+	runs    map[int]*tracked
+	lanes   map[int]bool
+	last    int
+}
+
+// tracked is a run with what only the living worker knows about it.
+type tracked struct {
+	proto.Run
+	followers int
+	// left is when the last follower went away.
+	left      time.Time
+	scope     *scope
+	cancelled bool
+}
+
+func New(settings Settings) (*Worker, error) {
+	worker := &Worker{
+		name: settings.Name, root: settings.Root, capacity: settings.Capacity, keep: settings.Keep,
+		changed: make(chan struct{}), runs: map[int]*tracked{}, lanes: map[int]bool{},
+	}
+	for _, folder := range []string{"repos", "lanes", "runs"} {
+		if err := os.MkdirAll(filepath.Join(worker.root, folder), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if err := stopAll(worker.name); err != nil {
+		return nil, fmt.Errorf("stop the runs left from before: %w", err)
+	}
+	if err := worker.load(); err != nil {
+		return nil, err
+	}
+	return worker, nil
+}
+
+// Schedule starts waiting runs as room appears. It never returns.
+func (worker *Worker) Schedule() {
+	for {
+		worker.mutex.Lock()
+		now := time.Now()
+		worker.dropAbandoned(now)
+		if err := worker.forget(now); err != nil {
+			log.Printf("forget old runs: %v", err)
+		}
+		for worker.startNext(now) {
+		}
+		changed := worker.changed
+		worker.mutex.Unlock()
+		select {
+		case <-changed:
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func (worker *Worker) dropAbandoned(now time.Time) {
+	for _, run := range worker.runs {
+		if run.State == proto.Waiting && run.followers == 0 && now.Sub(run.left) > abandoned {
+			worker.finish(run, proto.Cancelled, 1, "nobody was waiting for it any more")
+		}
+	}
+}
+
+func (worker *Worker) startNext(now time.Time) bool {
+	next, found := queue.Next(worker.in(proto.Waiting), worker.in(proto.Running), worker.capacity, now)
+	if !found {
+		return false
+	}
+	run := worker.runs[next.ID]
+	lane := freeLane(worker.lanes)
+	worker.lanes[lane] = true
+	run.State, run.Started, run.scope = proto.Running, now, newScope(worker.name, run.ID)
+	worker.changedNow(run)
+	go worker.execute(run, lane)
+	return true
+}
+
+// in lists the runs in a state. The caller holds the mutex.
+func (worker *Worker) in(state proto.State) []proto.Run {
+	var runs []proto.Run
+	for _, run := range worker.runs {
+		if run.State == state {
+			runs = append(runs, run.Run)
+		}
+	}
+	return runs
+}
+
+// changedNow saves a run and wakes its followers. The caller holds the mutex.
+func (worker *Worker) changedNow(run *tracked) {
+	if err := worker.save(run.Run); err != nil {
+		log.Printf("save run %d: %v", run.ID, err)
+	}
+	close(worker.changed)
+	worker.changed = make(chan struct{})
+}
+
+// finish records how a run ended. The caller holds the mutex.
+func (worker *Worker) finish(run *tracked, outcome proto.Outcome, exit int, problem string) {
+	run.State, run.Finished = proto.Finished, time.Now()
+	run.Outcome, run.Exit, run.Problem = outcome, exit, problem
+	worker.changedNow(run)
+}
+
+func (worker *Worker) execute(run *tracked, lane int) {
+	outcome, exit, problem := worker.perform(run, lane)
+	worker.mutex.Lock()
+	defer worker.mutex.Unlock()
+	delete(worker.lanes, lane)
+	if run.cancelled {
+		outcome, exit, problem = proto.Cancelled, 1, "cancelled"
+	}
+	run.PeakMemory, run.CPUTime = run.scope.peak, run.scope.cpu
+	worker.finish(run, outcome, exit, problem)
+}
+
+// perform runs the command to its end. Only it touches the scope's measurements.
+func (worker *Worker) perform(run *tracked, lane int) (proto.Outcome, int, string) {
+	broken := func(err error) (proto.Outcome, int, string) {
+		log.Printf("run %d: %v", run.ID, err)
+		return proto.Broken, 1, err.Error()
+	}
+	job, scope := run.Job, run.scope
+	folder, err := worker.checkout(job, lane)
+	if err != nil {
+		return broken(err)
+	}
+	output, err := os.OpenFile(worker.logPath(run.ID), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return broken(err)
+	}
+	defer output.Close()
+
+	command := scope.command(folder, lane, job, output)
+	if err := command.Start(); err != nil {
+		return broken(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- command.Wait() }()
+	for waiting := true; waiting; {
+		select {
+		case err = <-ended:
+			waiting = false
+		case <-time.After(500 * time.Millisecond):
+			scope.measure()
+			if worker.isCancelled(run) {
+				scope.stop()
+			}
+		}
+	}
+	// Servers and browsers left behind would hold the lane's ports and keep the scope alive.
+	scope.stop()
+	result := scope.result()
+
+	exit := command.ProcessState.ExitCode()
+	if exit < 0 {
+		exit = 1 // Killed by a signal.
+	}
+	var stopped *exec.ExitError
+	switch {
+	case err == nil:
+		return proto.Passed, 0, ""
+	case !errors.As(err, &stopped):
+		return broken(err)
+	}
+	worker.keepArtifacts(run, folder)
+	switch {
+	case result == "timeout":
+		return proto.TimedOut, 124, fmt.Sprintf("stopped at its time limit, %s", job.Timeout)
+	case result == "oom-kill":
+		return proto.OutOfMem, exit, fmt.Sprintf("ran out of its memory, %s", config.FormatSize(job.Memory))
+	}
+	return proto.Failed, exit, fmt.Sprintf("exit code %d", exit)
+}
+
+func (worker *Worker) keepArtifacts(run *tracked, folder string) {
+	found, err := archive(folder, run.Job.Artifacts, worker.archivePath(run.ID))
+	if err != nil {
+		log.Printf("run %d: keep its artifacts: %v", run.ID, err)
+	}
+	worker.mutex.Lock()
+	run.HasArtifacts = found
+	worker.mutex.Unlock()
+}
+
+// submit queues a job.
+func (worker *Worker) submit(job proto.Job) (*tracked, error) {
+	if !worker.capacity.Holds(job) {
+		return nil, fmt.Errorf("check %q wants %d cores and %s, more than the worker's %d and %s",
+			job.Check, job.CPUs, config.FormatSize(job.Memory), worker.capacity.CPUs, config.FormatSize(worker.capacity.Memory))
+	}
+	worker.mutex.Lock()
+	defer worker.mutex.Unlock()
+	worker.last++
+	now := time.Now()
+	run := &tracked{Run: proto.Run{ID: worker.last, Job: job, State: proto.Waiting, Queued: now}, left: now}
+	if err := os.Mkdir(worker.folder(run.ID), 0o700); err != nil {
+		return nil, err
+	}
+	if err := worker.save(run.Run); err != nil {
+		return nil, err
+	}
+	worker.runs[run.ID] = run
+	worker.changedNow(run)
+	return run, nil
+}
+
+// known finds the latest run with a key that passed, or may still pass.
+func (worker *Worker) known(key string) *proto.Run {
+	worker.mutex.Lock()
+	defer worker.mutex.Unlock()
+	var latest *proto.Run
+	for _, run := range worker.runs {
+		usable := !run.cancelled && (run.State != proto.Finished || run.Outcome == proto.Passed)
+		if usable && run.Job.Key() == key && (latest == nil || run.ID > latest.ID) {
+			copied := run.Run
+			latest = &copied
+		}
+	}
+	return latest
+}
+
+// cancel stops a run, whatever it is doing. The caller holds the mutex.
+func (worker *Worker) cancel(run *tracked) {
+	switch run.State {
+	case proto.Waiting:
+		worker.finish(run, proto.Cancelled, 1, "cancelled")
+	case proto.Running:
+		run.cancelled = true // The goroutine that performs it stops it.
+	}
+}
+
+func (worker *Worker) isCancelled(run *tracked) bool {
+	worker.mutex.Lock()
+	defer worker.mutex.Unlock()
+	return run.cancelled
+}
