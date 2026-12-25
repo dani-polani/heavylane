@@ -33,6 +33,8 @@ type Worker struct {
 	root     string
 	capacity queue.Capacity
 	keep     time.Duration
+	// started is when this worker did. The environment its runs get is read then.
+	started time.Time
 
 	// creating is held while a repository or a checkout is made, which git can't do twice at once.
 	creating sync.Mutex
@@ -57,7 +59,7 @@ type tracked struct {
 
 func New(settings Settings) (*Worker, error) {
 	worker := &Worker{
-		name: settings.Name, root: settings.Root, capacity: settings.Capacity, keep: settings.Keep,
+		name: settings.Name, root: settings.Root, capacity: settings.Capacity, keep: settings.Keep, started: time.Now(),
 		changed: make(chan struct{}), runs: map[int]*tracked{}, lanes: map[int]bool{},
 	}
 	for _, folder := range []string{"repos", "lanes", "runs"} {
@@ -246,13 +248,15 @@ func (worker *Worker) submit(job proto.Job) (*tracked, error) {
 	return run, nil
 }
 
-// known finds the latest run with a key that passed, or may still pass.
+// known finds the latest run with a key that passed, or may still pass. What passed under an earlier
+// worker doesn't count: the environment may have been another.
 func (worker *Worker) known(key string) *proto.Run {
 	worker.mutex.Lock()
 	defer worker.mutex.Unlock()
 	var latest *proto.Run
 	for _, run := range worker.runs {
-		usable := !run.cancelled && (run.State != proto.Finished || run.Outcome == proto.Passed)
+		passed := run.Outcome == proto.Passed && run.Started.After(worker.started)
+		usable := !run.cancelled && (run.State != proto.Finished || passed)
 		if usable && run.Job.Key() == key && (latest == nil || run.ID > latest.ID) {
 			copied := run.Run
 			latest = &copied

@@ -34,6 +34,7 @@ On the machine you work on:
   heavylane log <run>     show a run's output, following it if it still runs
   heavylane cancel <run>  stop a run
   heavylane guide         how to use it, for people and coding agents
+Through a script: HEAVYLANE_PRIORITY=high, HEAVYLANE_AGAIN=1.
 
 On the worker:
   heavylane worker [--cpus N] [--memory 28G] [--keep 72h] [--root DIR]
@@ -41,8 +42,11 @@ On the worker:
   heavylane connect       pass a client's request from SSH to the worker
 `
 
-// priorityVariable sets the priority of a run from outside, for a script that wraps heavylane.
-const priorityVariable = "HEAVYLANE_PRIORITY"
+// These set the choices of a run from outside, for a command that reaches heavylane through a script.
+const (
+	priorityVariable = "HEAVYLANE_PRIORITY"
+	againVariable    = "HEAVYLANE_AGAIN"
+)
 
 //go:embed docs/guide.md
 var guide string
@@ -113,7 +117,7 @@ func dispatch(command string, args []string) (int, error) {
 func runOptions(args []string) (client.Options, error) {
 	var options client.Options
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
-	flags.BoolVar(&options.Again, "again", false, "run even if this code already passed the check")
+	flags.BoolVar(&options.Again, "again", os.Getenv(againVariable) == "1", "run even if this code already passed the check")
 	priority := flags.String("priority", os.Getenv(priorityVariable), "low, normal or high")
 	if err := flags.Parse(args); err != nil {
 		return options, err

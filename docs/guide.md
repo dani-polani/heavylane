@@ -21,7 +21,9 @@ Many projects wrap this in a script of their own. Use the project's script when 
 - **After a failure.** The files the check left (traces, screenshots) are put where the command
   would have left them here.
 - **The same code twice.** When these files already passed the same command, the earlier output comes
-  back at once. `--again` runs it anew, for example to look for a test that fails now and then.
+  back at once. It counts as having run the check. A failure is never an answer. `HEAVYLANE_AGAIN=1`
+  before the project's own command (or `--again` after `heavylane run`) runs it anew, to look for a
+  test that fails now and then.
 - **Stopping.** Ctrl-C or SIGTERM stops the check on the worker too. A broken connection doesn't:
   the client gets back to the run by itself.
 
@@ -31,7 +33,7 @@ Many projects wrap this in a script of their own. Use the project's script when 
 | --- | --- |
 | the command's own | the check ran |
 | 124 | stopped at its time limit |
-| 75 | the worker didn't take it: it can't be reached, or the settings don't send this command there. Run it here. |
+| 75 | the worker didn't take it: it can't be reached, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
 | 130 | stopped by you |
 
 ## Look at the queue

@@ -223,10 +223,23 @@ func TestRunsOnTheFilesAsTheyAreAndAnswersForThemAgain(t *testing.T) {
 	anew.wait(t, 0)
 	anew.expect(t, "prepared\nhello lane 0 port 21005\n", "run 2 passed")
 
+	bench.env = append(bench.env, "HEAVYLANE_AGAIN=1")
+	wrapped := bench.start("app", "bash", "say.sh")
+	wrapped.wait(t, 0)
+	wrapped.expect(t, "prepared\nhello lane 0 port 21005\n", "run 3 passed")
+	bench.env = bench.env[:len(bench.env)-1]
+
+	// Another worker may give its runs another environment.
+	bench.stopWorker()
+	bench.startWorker()
+	later := bench.start("app", "bash", "say.sh")
+	later.wait(t, 0)
+	later.expect(t, "prepared\nhello lane 0 port 21005\n", "run 4 passed")
+
 	bench.write(filepath.Join(bench.repository, "word"), "bye", 0o600)
 	changed := bench.start("app", "bash", "say.sh")
 	changed.wait(t, 0)
-	changed.expect(t, "prepared\nbye lane 0 port 21005\n", "run 3 passed")
+	changed.expect(t, "prepared\nbye lane 0 port 21005\n", "run 5 passed")
 }
 
 func TestTakesARepositoryThatHashesWithSHA256(t *testing.T) {

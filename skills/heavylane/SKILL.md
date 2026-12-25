@@ -21,8 +21,11 @@ machine you work on stays free.
 
 `heavylane list` shows the queue, `heavylane log <run>` a run's output.
 
-Read `heavylane guide` before you use `--again` or `--priority`, and before you connect a project. It
-also describes the settings file.
+When these files already passed the check, its earlier output comes back at once and counts as a run.
+`HEAVYLANE_AGAIN=1` before the project's own command runs it anew.
+
+Read `heavylane guide` before you set a priority or connect a project. It also describes the settings
+file.
 
 ## Connect a project
 

@@ -68,7 +68,8 @@ exec flock "$XDG_RUNTIME_DIR/heavy-checks.lock" "$@"   # one at a time, on this 
 - One worker, one user, projects in git. Submodules and Git LFS are not sent.
 - Containers a check starts are outside its limits and are not stopped with it.
 - "The same files" means what git sees. A check that depends on the date, the network or the project's
-  history can give another answer: use `--again`.
+  history can give another answer: use `--again`. A restarted worker forgets its answers, because its
+  environment may have changed. After installing something on the worker, restart it.
 
 ## Development
 

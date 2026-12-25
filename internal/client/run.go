@@ -106,7 +106,7 @@ func prepare(settings config.Client, taken snapshot.Snapshot, job proto.Job, aga
 	}
 	if known := opened.Known; known != nil && !again {
 		if known.State == proto.Finished {
-			terminal.note("this code passed the same check %s ago in run %d, shown below; --again runs it anew", ago(known.Finished), known.ID)
+			terminal.note("this code passed the same check %s ago in run %d, shown below; HEAVYLANE_AGAIN=1 runs it anew", ago(known.Finished), known.ID)
 		} else {
 			terminal.note("the same check of this code is already on the worker, joining run %d", known.ID)
 		}
