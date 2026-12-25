@@ -16,6 +16,7 @@ func waiting(id, cpus int, priority proto.Priority, waited time.Duration) proto.
 func TestNext(t *testing.T) {
 	const low, normal, high = proto.Low, proto.Normal, proto.High
 	busy := []proto.Run{waiting(1, 10, low, 0)}
+	twoRun := []proto.Run{waiting(1, 6, low, 0), waiting(2, 6, low, 0)}
 	cases := []struct {
 		name    string
 		waiting []proto.Run
@@ -28,7 +29,8 @@ func TestNext(t *testing.T) {
 		{"ten minutes of waiting make up one priority", []proto.Run{waiting(2, 2, low, 11*time.Minute), waiting(3, 2, normal, 0)}, nil, 2},
 		{"what doesn't fit waits", []proto.Run{waiting(2, 10, high, 0)}, busy, 0},
 		{"a small run goes beside a big one", []proto.Run{waiting(2, 10, high, time.Minute), waiting(3, 6, low, 0)}, busy, 3},
-		{"but not past one that has waited long", []proto.Run{waiting(2, 10, high, 6*time.Minute), waiting(3, 6, low, 0)}, busy, 0},
+		{"however long the big one has waited", []proto.Run{waiting(2, 10, high, time.Hour), waiting(3, 6, low, 0)}, busy, 3},
+		{"but not when that would delay the big one", []proto.Run{waiting(3, 10, high, 0), waiting(4, 4, low, 0)}, twoRun, 0},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
