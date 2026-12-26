@@ -61,7 +61,10 @@ func TestACommandFindsItsCheckAndItsLimits(t *testing.T) {
 	if job.Check != "e2e" || job.CPUs != 8 || job.Memory != 12<<30 || job.Timeout != 25*time.Minute || job.Priority != proto.Low {
 		t.Errorf("wrong limits: %+v", job)
 	}
-	want := map[string]string{"PORT": "{port}", "WORKERS": "8", "SPEC": "cart"}
+	if len(job.Passed) != 1 || job.Passed["SPEC"] != "cart" {
+		t.Errorf("passed %v, want SPEC alone", job.Passed)
+	}
+	want := map[string]string{"PORT": "{port}", "WORKERS": "8"}
 	if len(job.Env) != len(want) {
 		t.Errorf("environment %v, want %v", job.Env, want)
 	}

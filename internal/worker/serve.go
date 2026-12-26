@@ -65,7 +65,7 @@ func (client *client) answer() error {
 		if err != nil {
 			return client.refuse(err)
 		}
-		return client.follow(run, 0, true)
+		return client.follow(run, request.Offset, true)
 	case proto.OpList:
 		runs := worker.list()
 		return client.out.Encode(proto.Event{Runs: &runs})

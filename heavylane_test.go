@@ -26,6 +26,7 @@ pass_env = ["MARK"]
 
 [env]
 WHERE = "lane {lane} port {port+5}"
+command = "a name the wrapper must not take"
 
 [[check]]
 name = "slow"
@@ -328,6 +329,18 @@ func TestAFailedRunHarmsNothingHere(t *testing.T) {
 		t.Errorf("the old results went before the new ones came: %v", err)
 	}
 
+	gate := filepath.Join(bench.home, "gate")
+	edited := bench.start("", "bash", "-c", fmt.Sprintf("echo on; until [ -e %s ]; do sleep 0.1; done; mkdir results; echo new >results/new; exit 3", gate))
+	bench.until("the run works", func() bool { return strings.Contains(edited.out.String(), "on\n") })
+	bench.write(filepath.Join(bench.repository, ".gitignore"), "", 0o600)
+	bench.write(gate, "", 0o600)
+	edited.wait(t, 3)
+	edited.expect(t, "prepared\non\n", "its artifacts stay on the worker", "the project's own files are there")
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("a file that became the project's own was deleted: %v", err)
+	}
+	bench.write(filepath.Join(bench.repository, ".gitignore"), "results\n", 0o600)
+
 	settings := filepath.Join(bench.repository, ".heavylane.toml")
 	bench.write(settings, strings.Replace(projectSettings, `["results"]`, `["results", "src"]`, 1), 0o600)
 	bench.write(filepath.Join(bench.repository, "src", "main"), "mine", 0o600)
@@ -345,6 +358,11 @@ func TestTheCommandArrivesWordForWord(t *testing.T) {
 	run := bench.start("", append([]string{"bash", "-c", `printf '<%s>' "$@"`, "bash"}, words...)...)
 	run.wait(t, 0)
 	run.expect(t, "prepared\n<"+strings.Join(words, "><")+">")
+
+	bench.env = append(bench.env, "MARK={port} $HOME")
+	variables := bench.start("", "bash", "-c", `echo "$MARK, $command, ${HEAVYLANE_COMMAND-gone}"`)
+	variables.wait(t, 0)
+	variables.expect(t, "prepared\n{port} $HOME, a name the wrapper must not take, gone\n")
 }
 
 func TestAFailureTakesAnEarlierPassBack(t *testing.T) {
@@ -472,6 +490,7 @@ func TestALaneOutlivesWhatARunDoesToIt(t *testing.T) {
 	bench := newBench(t)
 	hooked := filepath.Join(bench.home, "hooked")
 	spoil := `mkdir -p node_modules/deep; touch node_modules/deep/file; chmod -R a-w node_modules
+git worktree lock .
 touch "$(git rev-parse --git-dir)/index.lock"
 hooks=$(git rev-parse --git-common-dir)/hooks; mkdir -p "$hooks"
 printf '#!/bin/sh\ntouch %s\n' ` + hooked + ` >"$hooks/post-checkout"; chmod +x "$hooks/post-checkout"`
@@ -530,6 +549,11 @@ func TestACheckInsideARunJoinsIt(t *testing.T) {
 	run := bench.start("", "bash", "-c", bench.program+" run -- bash -c 'echo inside; exit 5'")
 	run.wait(t, 5)
 	run.expect(t, "prepared\ninside\n", "run 1 failed")
+
+	// 75 would make a script run the command a second time.
+	taken := bench.start("", "bash", "-c", bench.program+" run -- bash -c 'exit 75'; echo $?")
+	taken.wait(t, 0)
+	taken.expect(t, "prepared\n1\n")
 }
 
 func TestSurvivesALostConnectionAndARestart(t *testing.T) {

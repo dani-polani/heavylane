@@ -41,8 +41,8 @@ asked. Then run one check and see that it finds its tools: the worker doesn't re
 
 1. Find the checks that load the machine, and what each writes: only commands whose result is their
    output and exit code belong on the worker.
-2. Write `.heavylane.toml` as the guide shows. Start with generous limits, run each check twice, and
-   set the limits by the peak heavylane reports.
+2. Write `.heavylane.toml` as the guide shows. Start with generous limits, run each check twice (the
+   second time with `--again`), and set the limits by the peak heavylane reports.
 3. Make runs independent of each other: ports, databases and container names come from `{port}` and
    `{lane}`. Start two of the same check at once, with different files, to see that they pass.
 4. Say in the project's agent instructions how checks are run.

@@ -17,9 +17,7 @@ import (
 // so its first failing line ends it. The command comes in the environment: systemd-run expands
 // variables in its arguments, in some versions only.
 const script = `bash -euo pipefail -c "$HEAVYLANE_PREPARE" || { status=$?; echo "heavylane: the prepare step failed" >&2; exit $status; }
-command=$HEAVYLANE_COMMAND
-unset HEAVYLANE_PREPARE HEAVYLANE_COMMAND
-eval "$command"`
+eval "unset HEAVYLANE_PREPARE HEAVYLANE_COMMAND; $HEAVYLANE_COMMAND"`
 
 // commandLine writes the command as the shell reads it: go to the folder, become the program.
 func commandLine(job proto.Job) string {
@@ -61,6 +59,9 @@ func (scope *scope) command(folder string, lane int, job proto.Job, log *os.File
 	command.Env = os.Environ()
 	for name, value := range job.Env {
 		command.Env = append(command.Env, name+"="+expand(value, lane, job))
+	}
+	for name, value := range job.Passed {
+		command.Env = append(command.Env, name+"="+value)
 	}
 	command.Env = append(command.Env,
 		proto.InsideVariable+"=1",

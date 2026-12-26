@@ -148,7 +148,8 @@ func (worker *Worker) ensureCheckout(folder string, job proto.Job) error {
 		return nil
 	}
 	repository := worker.repository(job.Project, proto.Format(job.Commit))
-	return git(repository, "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit)
+	// Forced twice, it also replaces a lane that is gone and was locked.
+	return git(repository, "worktree", "add", "--quiet", "--force", "--force", "--detach", folder, job.Commit)
 }
 
 // git runs without the project's hooks: a prepare step may have installed some, and here they would

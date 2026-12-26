@@ -71,6 +71,40 @@ func TestTheMostImportantClientSetsThePriority(t *testing.T) {
 	}
 }
 
+func TestTheLatestWordOnACheckCounts(t *testing.T) {
+	worker, err := New(Settings{Name: "heavylane-word-test", Root: t.TempDir(), Capacity: queue.Capacity{CPUs: 1, Memory: 1}, Keep: time.Hour})
+	if err != nil {
+		t.Skip("needs a systemd user session")
+	}
+	if _, err := worker.ensureRepository("shop", "sha1"); err != nil {
+		t.Fatal(err)
+	}
+	submit := func(ref string, again bool) *tracked {
+		t.Helper()
+		run, err := worker.submit(proto.Job{Project: "shop", Ref: "refs/heavylane/" + ref, CPUs: 1, Memory: 1}, again)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	first, second := submit("first", false), submit("second", true)
+	if joined := submit("joined", false); joined != second {
+		t.Fatalf("joined run %d, want the later one", joined.ID)
+	}
+	second.Started, first.Started = time.Now(), time.Now()
+	worker.finish(second, proto.Passed, 0, "")
+	worker.finish(first, proto.Failed, 8, "")
+	if worker.answering(first.Job.Key()) != nil {
+		t.Error("a pass stands although a run that ended later failed")
+	}
+	if repeated := submit("joined", false); repeated != second {
+		t.Errorf("a repeated request got run %d, want the one it had joined", repeated.ID)
+	}
+	if fresh := submit("fresh", false); fresh == first || fresh == second {
+		t.Errorf("a new request got run %d, which has ended", fresh.ID)
+	}
+}
+
 func run(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", args...)

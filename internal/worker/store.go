@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,6 +101,7 @@ func (worker *Worker) forget(now time.Time) error {
 			return err
 		}
 		delete(worker.runs, run.ID)
+		maps.DeleteFunc(worker.joined, func(_ string, joined *tracked) bool { return joined == run })
 		if err := worker.discard(run.Job); err != nil {
 			return err
 		}

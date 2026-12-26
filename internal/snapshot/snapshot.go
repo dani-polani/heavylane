@@ -78,9 +78,10 @@ func Take(dir string) (Snapshot, error) {
 	return Snapshot{Root: root, Dir: filepath.Clean("./" + below), Branch: branch, Commit: commit, Tree: tree, Ref: "refs/heavylane/" + rand.Text()}, nil
 }
 
-// Holds tells whether the snapshot has files at a path from its root.
-func (snapshot Snapshot) Holds(path string) (bool, error) {
-	files, err := git(snapshot.Root, nil, "--literal-pathspecs", "ls-tree", "-r", "--name-only", snapshot.Tree, "--", filepath.Clean(path))
+// Holds tells whether the repository has files of its own at a path from its root: those git tracks,
+// and new ones it doesn't ignore.
+func Holds(root, path string) (bool, error) {
+	files, err := git(root, nil, "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "--", filepath.Clean(path))
 	return files != "", err
 }
 

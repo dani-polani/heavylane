@@ -119,9 +119,10 @@ func (project Project) Job(check Check, argv []string, getenv func(string) (stri
 		env = map[string]string{}
 	}
 	maps.Copy(env, check.Env)
+	passed := map[string]string{}
 	for _, name := range project.PassEnv {
 		if value, set := getenv(name); set {
-			env[name] = value
+			passed[name] = value
 		}
 	}
 	return proto.Job{
@@ -129,6 +130,7 @@ func (project Project) Job(check Check, argv []string, getenv func(string) (stri
 		Check:     check.Name,
 		Argv:      argv,
 		Env:       env,
+		Passed:    passed,
 		Prepare:   project.Prepare,
 		Artifacts: project.Artifacts,
 		Priority:  check.Priority,

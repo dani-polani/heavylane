@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -57,7 +60,7 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	if os.Getenv(proto.InsideVariable) == "1" {
 		// A check that starts another one. It works within the limits of the run around it: a run of
 		// its own could wait for room this one holds.
-		return 1, become(options.Argv)
+		return runInside(options.Argv, terminal)
 	}
 	if settings.Worker == "" {
 		return here("this machine has none")
@@ -77,28 +80,25 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	if !found {
 		return here("%s doesn't send %q there", config.ProjectFile, strings.Join(options.Argv, " "))
 	}
-	for _, word := range options.Argv {
-		if !utf8.ValidString(word) {
-			return here("%q is not UTF-8", word)
-		}
-	}
 	taken, err := snapshot.Take(".")
 	if err != nil {
 		return 1, err
 	}
-	for _, artifact := range project.Artifacts {
-		// Both sides empty the place before they fill it.
-		if holds, err := taken.Holds(artifact); err != nil {
-			return 1, err
-		} else if holds {
-			return 1, fmt.Errorf("artifact %q in %s: the project's own files are there; name a place only the checks write, and let git ignore it", artifact, config.ProjectFile)
-		}
+	// Both sides empty these places before they fill them.
+	if err := checkArtifacts(taken.Root, project.Artifacts); err != nil {
+		return 1, err
 	}
 	job := project.Job(check, options.Argv, os.LookupEnv)
 	job.Label, job.Dir = taken.Branch, taken.Dir
 	job.Ref, job.Commit, job.Tree = taken.Ref, taken.Commit, taken.Tree
 	if options.Priority != nil {
 		job.Priority = *options.Priority
+	}
+	// The worker hears of all this in JSON, which would change other bytes on the way.
+	for _, text := range append(slices.Concat(slices.Collect(maps.Values(job.Env)), slices.Collect(maps.Values(job.Passed)), job.Argv), job.Dir) {
+		if !utf8.ValidString(text) {
+			return here("%q is not UTF-8", text)
+		}
 	}
 
 	run, request, err := prepare(settings, taken, job, options.Again, terminal)
@@ -118,6 +118,21 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 		return here("%s, for %s", unreachable.reason, patience)
 	}
 	return code, err
+}
+
+// runInside runs the command as a part of the run around it.
+func runInside(argv []string, terminal Terminal) (int, error) {
+	command := exec.Command(argv[0], argv[1:]...)
+	command.Stdin, command.Stdout, command.Stderr = os.Stdin, terminal.Out, terminal.Notes
+	err := command.Run()
+	if ended := (*exec.ExitError)(nil); err != nil && !errors.As(err, &ended) {
+		return 1, err
+	}
+	code := command.ProcessState.ExitCode()
+	if code < 0 || code == RunHere {
+		return 1, nil
+	}
+	return code, nil
 }
 
 // prepare finds a run that already answers for the job, or sends the code for a new one. It returns
@@ -195,7 +210,9 @@ func (follower *follower) follow(request proto.Request) (int, error) {
 		case <-time.After(5 * time.Second):
 		}
 		if follower.run == 0 {
-			continue // The worker may have taken the job or not. It takes it once, however often it is sent.
+			// The worker may have taken the job or not. It takes it once, however often it is sent.
+			request.Offset = follower.offset
+			continue
 		}
 		operation := proto.OpWatch
 		if follower.counted {
@@ -304,7 +321,9 @@ func (follower *follower) conclude(run proto.Run) (int, error) {
 	}
 	follower.terminal.note("run %d %s %s: %s", run.ID, run.Outcome, used, run.Problem)
 	if run.HasArtifacts && follower.job != nil {
-		if err := fetchArtifacts(follower.settings, run, follower.job.Artifacts, follower.root); err != nil {
+		if err := checkArtifacts(follower.root, follower.job.Artifacts); err != nil {
+			follower.terminal.note("its artifacts stay on the worker: %v", err)
+		} else if err := fetchArtifacts(follower.settings, run, follower.job.Artifacts, follower.root); err != nil {
 			follower.terminal.note("its artifacts didn't come: %v", err)
 		} else {
 			follower.terminal.note("what it left is in %s", strings.Join(follower.job.Artifacts, ", "))
@@ -314,4 +333,16 @@ func (follower *follower) conclude(run proto.Run) (int, error) {
 		return 1, nil
 	}
 	return run.Exit, nil
+}
+
+// checkArtifacts makes sure that only checks write to the artifacts' places.
+func checkArtifacts(root string, artifacts []string) error {
+	for _, artifact := range artifacts {
+		if own, err := snapshot.Holds(root, artifact); err != nil {
+			return err
+		} else if own {
+			return fmt.Errorf("artifact %q in %s: the project's own files are there; name a place only the checks write, and let git ignore it", artifact, config.ProjectFile)
+		}
+	}
+	return nil
 }

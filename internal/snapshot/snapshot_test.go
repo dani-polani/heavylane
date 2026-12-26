@@ -107,7 +107,7 @@ func TestTakesTheFilesAsTheyAreAndLeavesTheRepositoryAlone(t *testing.T) {
 		t.Errorf("a name that begins with a space became %q, %v", spaced.Dir, err)
 	}
 	for path, want := range map[string]bool{"app": true, "app/added": true, ".env": false, "missing": false} {
-		if holds, err := taken.Holds(path); err != nil || holds != want {
+		if holds, err := Holds(root, path); err != nil || holds != want {
 			t.Errorf("holds %s: %v, %v", path, holds, err)
 		}
 	}

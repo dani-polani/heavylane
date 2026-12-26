@@ -66,6 +66,8 @@ type Job struct {
 	Dir    string            `json:"dir"`
 	Argv   []string          `json:"argv"`
 	Env    map[string]string `json:"env"`
+	// Passed are the client's own variables. Placeholders in them are not the settings' and stay.
+	Passed map[string]string `json:"passed"`
 	// Prepare is a shell script run in the project's root before the command.
 	Prepare   string   `json:"prepare"`
 	Artifacts []string `json:"artifacts"`
@@ -87,7 +89,7 @@ func Format(hash string) string {
 // Key names everything the outcome of a job depends on. Two jobs with one key are the same check of
 // the same files within the same limits, whichever commit holds them.
 func (job Job) Key() string {
-	encoded, err := json.Marshal([]any{job.Project, job.Tree, job.Dir, job.Argv, job.Env, job.Prepare, job.CPUs, job.Memory, job.Timeout})
+	encoded, err := json.Marshal([]any{job.Project, job.Tree, job.Dir, job.Argv, job.Env, job.Passed, job.Prepare, job.Artifacts, job.CPUs, job.Memory, job.Timeout})
 	if err != nil {
 		panic(err) // Strings and maps of strings always encode.
 	}

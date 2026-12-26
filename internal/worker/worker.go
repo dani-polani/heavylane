@@ -47,8 +47,10 @@ type Worker struct {
 	// changed is closed and replaced whenever a run changes, which wakes everybody who follows one.
 	changed chan struct{}
 	runs    map[int]*tracked
-	lanes   map[int]bool
-	last    int
+	// joined says which run answers for a job that wasn't given one of its own, by the job's Ref.
+	joined map[string]*tracked
+	lanes  map[int]bool
+	last   int
 }
 
 // tracked is a run with what only the living worker knows about it.
@@ -59,12 +61,14 @@ type tracked struct {
 	left      time.Time
 	scope     *scope
 	cancelled bool
+	// unsaved is set while the disk holds an older state of the run.
+	unsaved bool
 }
 
 func New(settings Settings) (*Worker, error) {
 	worker := &Worker{
 		name: settings.Name, root: settings.Root, capacity: settings.Capacity, keep: settings.Keep, started: time.Now(),
-		changed: make(chan struct{}), runs: map[int]*tracked{}, lanes: map[int]bool{},
+		changed: make(chan struct{}), runs: map[int]*tracked{}, joined: map[string]*tracked{}, lanes: map[int]bool{},
 	}
 	if err := checkSystemd(); err != nil {
 		return nil, err
@@ -104,6 +108,11 @@ func (worker *Worker) Schedule() {
 		worker.dropAbandoned(now)
 		if err := worker.forget(now); err != nil {
 			log.Printf("forget old runs: %v", err)
+		}
+		for _, run := range worker.runs {
+			if run.unsaved {
+				worker.store(run)
+			}
 		}
 		for worker.startNext(now) {
 		}
@@ -151,10 +160,17 @@ func (worker *Worker) in(state proto.State) []proto.Run {
 
 // changedNow saves a run and wakes its followers. The caller holds the mutex.
 func (worker *Worker) changedNow(run *tracked) {
-	if err := worker.save(run.Run); err != nil {
+	worker.store(run)
+	worker.wake()
+}
+
+// store writes a run to the disk. When that fails the schedule tries again.
+func (worker *Worker) store(run *tracked) {
+	err := worker.save(run.Run)
+	if err != nil {
 		log.Printf("save run %d: %v", run.ID, err)
 	}
-	worker.wake()
+	run.unsaved = err != nil
 }
 
 // wake lets everybody who follows a run look at it again. The caller holds the mutex.
@@ -263,6 +279,9 @@ func (worker *Worker) keepArtifacts(run *tracked, folder string) error {
 func (worker *Worker) submit(job proto.Job, again bool) (*tracked, error) {
 	worker.mutex.Lock()
 	defer worker.mutex.Unlock()
+	if run := worker.joined[job.Ref]; run != nil {
+		return run, nil
+	}
 	for _, run := range worker.runs {
 		if run.Job.Ref == job.Ref {
 			return run, nil
@@ -270,6 +289,7 @@ func (worker *Worker) submit(job proto.Job, again bool) (*tracked, error) {
 	}
 	if known := worker.answering(job.Key()); known != nil && !again {
 		worker.raise(known, job.Priority)
+		worker.joined[job.Ref] = known
 		return known, worker.discard(job)
 	}
 	if !worker.capacity.Holds(job) {
@@ -315,14 +335,14 @@ func (worker *Worker) known(key string) *proto.Run {
 	return &copied
 }
 
-// answering finds the latest run with a key, if it passed or may still pass. A failure after a pass
-// takes the pass back. What passed under an earlier worker doesn't count: the environment may have
+// answering finds the run with the latest word on a key, if it passed or may still pass. A failure
+// after a pass takes the pass back. What passed under an earlier worker doesn't count: the environment may have
 // been another. The caller holds the mutex.
 func (worker *Worker) answering(key string) *tracked {
 	var latest *tracked
 	for _, run := range worker.runs {
 		says := !run.cancelled && run.Outcome != proto.Cancelled && run.Outcome != proto.Broken
-		if says && run.Job.Key() == key && (latest == nil || run.ID > latest.ID) {
+		if says && run.Job.Key() == key && (latest == nil || run.after(latest)) {
 			latest = run
 		}
 	}
@@ -330,6 +350,15 @@ func (worker *Worker) answering(key string) *tracked {
 		return latest
 	}
 	return nil
+}
+
+// after tells whether a run ended later than another. One that hasn't ended is the later.
+func (run *tracked) after(other *tracked) bool {
+	ended, otherEnded := run.State == proto.Finished, other.State == proto.Finished
+	if ended && otherEnded {
+		return run.Finished.After(other.Finished)
+	}
+	return !ended && (otherEnded || run.ID > other.ID)
 }
 
 // cancel stops a run, whatever it is doing. The caller holds the mutex.
