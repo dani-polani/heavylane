@@ -17,10 +17,13 @@ this machine. You use both the same way.
 1. Look for the project's own way first: its agent instructions (`AGENTS.md`, `PROJECT.md`,
    `README.md`) name the script or target that goes through the queue. Use it.
 2. With no such script, run the command yourself: `heavylane run -- <command>`. Exit code 75 means the
-   worker didn't take it. Then run it here, as the project says.
+   worker didn't take it. Then run it here, as the project says, or with `HEAVYLANE_HERE=1` before it.
 3. Give it a long timeout or run it in the background. Waiting in the queue is normal: don't start
    the check again, don't run it past the queue, don't cancel other agents' runs. With a worker on
    this machine a check run past the queue slows down everybody's, yours too.
+
+When a hook refuses a check, run it the way the refusal says. `HEAVYLANE_HERE=1` is not a way around the
+queue: it is for exit code 75 and for a user who wants the check here.
 
 `heavylane list` shows the queue, `heavylane log <run>` a run's output.
 
@@ -45,4 +48,5 @@ asked. Then run one check and see that it finds its tools: the worker doesn't re
    second time with `--again`), and set the limits by the peak heavylane reports.
 3. Make runs independent of each other: ports, databases and container names come from `{port}` and
    `{lane}`. Start two of the same check at once, with different files, to see that they pass.
-4. Say in the project's agent instructions how checks are run.
+4. Say in the project's agent instructions how checks are run. When the project has a script for them,
+   add `[hook]` to `.heavylane.toml`, so that `heavylane hook` names it.

@@ -23,6 +23,9 @@ func (client Client) Local() bool { return client.Worker == Local }
 // WorkerVariable overrides the worker from the settings file. Set and empty, it means no worker.
 const WorkerVariable = "HEAVYLANE_WORKER"
 
+// HereVariable set to 1 keeps a command on this machine.
+const HereVariable = "HEAVYLANE_HERE"
+
 // LoadClient reads ~/.config/heavylane/config.toml. No file means no worker.
 func LoadClient() (Client, error) {
 	client := Client{Command: ".local/bin/heavylane"}

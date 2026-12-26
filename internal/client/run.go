@@ -62,6 +62,9 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 		// its own could wait for room this one holds.
 		return runInside(options.Argv, terminal)
 	}
+	if os.Getenv(config.HereVariable) == "1" {
+		return here("%s is set", config.HereVariable)
+	}
 	if settings.Worker == "" {
 		return here("this machine has none")
 	}

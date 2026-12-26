@@ -40,7 +40,7 @@ Many projects wrap this in a script of their own. Use the project's script when 
 | the command's own | the check ran. A command that itself exits with 75 is reported as 1. |
 | 1 | also: a mistake in `.heavylane.toml`, or somebody cancelled the run. Stderr says which. |
 | 124 | stopped at its time limit |
-| 75 | the worker didn't take it: it can't be reached, the files couldn't be sent, it couldn't start the run, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
+| 75 | the worker didn't take it: it can't be reached, the files couldn't be sent, it couldn't start the run, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`, then run it with `HEAVYLANE_HERE=1` before it. |
 | 130 | stopped by you |
 
 ## Look at the queue
@@ -91,6 +91,44 @@ timeout = "25m"
 priority = "low"
 env = { WORKERS = "{cpus}" }
 ```
+
+## Keep coding agents in the queue
+
+Instructions get forgotten, and an agent runs `make e2e` directly. `heavylane hook` stops it: the agent
+calls it before each shell command, and when that is a check from `.heavylane.toml`, the hook refuses
+and says how to run it. It looks into `cd web && ...`, `timeout 300 ...`, `bash -c '...'` and loops, and
+leaves alone what only mentions a check, such as a commit message. Scripts the agent starts are not
+looked into. In a project without `.heavylane.toml`, or without a worker, it does nothing.
+
+Claude Code reads hooks from `~/.claude/settings.json`, Codex from `~/.codex/hooks.json`. Both take the
+same entry. Codex runs it once you have trusted it in `/hooks`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "heavylane hook", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+A project whose checks have a script of their own says so in `.heavylane.toml`:
+
+```toml
+[hook]
+# Commands that go to the queue by themselves, though a check matches them.
+allow = 'make check'
+# Commands that belong in the queue, though no check takes them as they are.
+refuse = 'npx playwright test.*'
+# What the agent is told. Without it that is `heavylane run -- <the command>`.
+say = "Use scripts/check.sh <command>."
+```
+
+`HEAVYLANE_HERE=1` before a command lets it run here: when the queue didn't take it (exit code 75), or
+when you want it here. `heavylane run` with it exits with 75 at once, so a script runs the check here.
+
+## What stays out
 
 A command whose result is files you need here (a build to serve, generated code) doesn't belong in
 the checks: only the artifacts of a failed run come back.

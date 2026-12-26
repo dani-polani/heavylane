@@ -582,6 +582,35 @@ func TestSurvivesALostConnectionAndARestart(t *testing.T) {
 	interrupted.expect(t, "prepared\none\nheavylane: the worker restarted, starting over\nprepared\none\ntwo\n", "run 2 passed")
 }
 
+func TestKeepsAnAgentInTheQueue(t *testing.T) {
+	bench := newBench(t)
+	ask := func(command string) string {
+		t.Helper()
+		asked := fmt.Sprintf(`{"tool_name": "Bash", "cwd": %q, "tool_input": {"command": %q}}`, bench.repository, command)
+		hook := exec.Command(bench.program, "hook")
+		hook.Env, hook.Stdin = bench.env, strings.NewReader(asked)
+		said, err := hook.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(said)
+	}
+	if said := ask("bash -c 'exit 0'"); !strings.Contains(said, `"permissionDecision":"deny"`) || !strings.Contains(said, "heavylane run -- bash -c 'exit 0'") {
+		t.Errorf("a check past the queue got %q", said)
+	}
+	if said := ask("HEAVYLANE_HERE=1 bash -c 'exit 0'"); said != "" {
+		t.Errorf("a check meant for this machine got %q", said)
+	}
+	bench.env = append(bench.env, "HEAVYLANE_HERE=1")
+	kept := bench.start("", "bash", "-c", "exit 0")
+	kept.wait(t, 75)
+	kept.expect(t, "", "HEAVYLANE_HERE is set")
+	bench.env = append(bench.env, "HEAVYLANE_WORKER=")
+	if said := ask("bash -c 'exit 0'"); said != "" {
+		t.Errorf("without a worker the hook said %q", said)
+	}
+}
+
 func TestSaysWhenACommandShouldRunHere(t *testing.T) {
 	bench := newBench(t)
 	unknown := bench.start("", "make", "coffee")

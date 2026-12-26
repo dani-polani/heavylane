@@ -20,6 +20,7 @@ import (
 
 	"github.com/dani-polani/heavylane/internal/client"
 	"github.com/dani-polani/heavylane/internal/config"
+	"github.com/dani-polani/heavylane/internal/hook"
 	"github.com/dani-polani/heavylane/internal/proto"
 	"github.com/dani-polani/heavylane/internal/queue"
 	"github.com/dani-polani/heavylane/internal/worker"
@@ -36,8 +37,10 @@ Where you work:
   heavylane log <run>     show a run's output, following it if it still runs
   heavylane cancel <run>  stop a run
   heavylane guide         how to use it, for people and coding agents
+  heavylane hook          stop a coding agent that runs a check past the queue;
+                          the agent calls it before each command
   heavylane version       which build this is
-Through a script: HEAVYLANE_PRIORITY=high, HEAVYLANE_AGAIN=1.
+Through a script: HEAVYLANE_PRIORITY=high, HEAVYLANE_AGAIN=1, HEAVYLANE_HERE=1.
 
 On the worker, which may be the same machine:
   heavylane worker [--cpus N] [--memory 28G] [--keep 72h] [--root DIR]
@@ -96,6 +99,12 @@ func dispatch(command string, args []string) (int, error) {
 			return 2, err
 		}
 		return client.Run(settings, options, terminal)
+	}
+	if command == "hook" {
+		if settings.Worker == "" {
+			return 0, nil // There is no queue to go past.
+		}
+		return 0, hook.Answer(os.Stdin, os.Stdout)
 	}
 	if settings.Worker == "" {
 		return 1, errors.New(`no worker: put worker = "local" or "user@host" into ~/.config/heavylane/config.toml`)

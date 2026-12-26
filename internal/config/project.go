@@ -33,6 +33,18 @@ type Project struct {
 	Here      Pattern  `toml:"here"`
 	Artifacts []string `toml:"artifacts"`
 	Checks    []Check  `toml:"check"`
+	Hook      Hook     `toml:"hook"`
+}
+
+// Hook adds to what the checks say for heavylane hook, which keeps coding agents from running a check
+// past the queue.
+type Hook struct {
+	// Allow matches the commands that go to the queue by themselves, though a check names them.
+	Allow Pattern `toml:"allow"`
+	// Refuse matches the commands that go to the queue only through a script of the project's.
+	Refuse Pattern `toml:"refuse"`
+	// Say tells the agent how checks are run. Without it that is heavylane run.
+	Say string `toml:"say"`
 }
 
 // Check is a kind of command the worker may run, with what one run of it may use.
@@ -48,6 +60,11 @@ type Check struct {
 }
 
 type Pattern struct{ *regexp.Regexp }
+
+// Matches tells whether the pattern is set and covers the whole command.
+func (pattern Pattern) Matches(command string) bool {
+	return pattern.Regexp != nil && pattern.MatchString(command)
+}
 
 func (pattern *Pattern) UnmarshalText(text []byte) error {
 	// A dot stands for a line end too: a script passed to a shell may have several lines.
@@ -95,17 +112,30 @@ func (project Project) validate() error {
 			return fmt.Errorf("check %q: name, match, cpus, memory and timeout are all required", check.Name)
 		}
 	}
+	if project.Hook.Refuse.Regexp != nil && project.Hook.Say == "" {
+		return errors.New("[hook] refuse needs say: which script takes these commands to the queue")
+	}
 	return nil
+}
+
+// PastQueue tells whether a command an agent wants to run directly belongs in the queue.
+func (project Project) PastQueue(argv []string) bool {
+	command := strings.Join(argv, " ")
+	if project.Here.Matches(command) || project.Hook.Allow.Matches(command) {
+		return false
+	}
+	_, found := project.Find(argv)
+	return found || project.Hook.Refuse.Matches(command)
 }
 
 // Find returns the first check the command matches, unless it has to run here.
 func (project Project) Find(argv []string) (Check, bool) {
 	command := strings.Join(argv, " ")
-	if project.Here.Regexp != nil && project.Here.MatchString(command) {
+	if project.Here.Matches(command) {
 		return Check{}, false
 	}
 	for _, check := range project.Checks {
-		if check.Match.MatchString(command) {
+		if check.Match.Matches(command) {
 			return check, true
 		}
 	}

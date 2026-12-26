@@ -75,6 +75,9 @@ The checks leave the machine you work on alone, and get all of the other one.
   variables every run needs. Then restart it: `systemctl --user restart heavylane`.
 - **Tell your coding agents.** Link [skills/heavylane](skills/heavylane/SKILL.md) into their skills
   folder, and name the command that runs a check in the project's instructions.
+- **Hold them to it.** An agent that forgets and runs a check directly is stopped by `heavylane hook`
+  and told how to run it. The [guide](docs/guide.md#keep-coding-agents-in-the-queue) has the entry for
+  Claude Code and Codex.
 - **Update** with the command that installed the worker, and `go install .` for the client. The runs
   in progress start over.
 
