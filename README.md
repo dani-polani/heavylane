@@ -111,6 +111,19 @@ A run whose worker is lost midway also ends this way, after three minutes of try
   answer: use `--again`. A restarted worker forgets its answers, because its
   environment may have changed. After installing something on the worker, restart it.
 
+## Similar tools
+
+- [Robosled](https://github.com/robosled/robosled) learns how much memory each command needs and starts
+  it when that much is free. When memory still runs out, it stops the newest command and runs it again.
+  It needs no service, works on macOS and Linux, and can send waiting commands to several other machines
+  over `ssh`.
+- [agent-task-queue](https://github.com/block/agent-task-queue) gives agents a queue as an MCP server,
+  with a command line tool beside it. It runs commands one after another on one machine, and in parallel
+  where you allow it.
+
+Heavylane sets a hard limit on what each run may take, gives every run a checkout and ports of its own,
+and remembers which files have passed.
+
 ## Development
 
 `make check` runs everything. The end-to-end tests start a worker of their own on this machine and
