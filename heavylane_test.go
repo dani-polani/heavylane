@@ -47,7 +47,8 @@ priority = "normal"
 `
 
 // fakeSSH drops its options and the host, and runs the rest from the worker's home folder. A file
-// named lose-<operation> there makes it pass one such request on and lose the answer.
+// named lose-<operation> there makes it pass one such request on and lose the answer, and one named
+// slow-link makes whatever follows a request take its time.
 const fakeSSH = `#!/usr/bin/env bash
 while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done
 [[ $1 == worker ]] || { echo "ssh: no host $1" >&2; exit 255; }
@@ -61,7 +62,11 @@ if [[ $* == *" connect" ]]; then
       exit 255
     fi
   done
-  exec bash -c "$*" < <(printf '%s\n' "$request"; exec cat)
+  exec bash -c "$*" < <(
+    printf '%s\n' "$request"
+    [[ -e slow-link ]] || exec cat
+    while IFS= read -r request; do sleep 0.3; printf '%s\n' "$request"; done
+  )
 fi
 exec bash -c "$*"
 `
@@ -419,6 +424,22 @@ func TestRunsWaitForRoomAndStopWhenTold(t *testing.T) {
 	if alive(`^sleep 600\.5`) {
 		t.Error("a cancelled run goes on")
 	}
+}
+
+// A program around the client may pass a signal on that the client got as well. timeout does.
+func TestASignalSentTwiceStillCancelsTheRun(t *testing.T) {
+	bench := newBench(t)
+	bench.write(filepath.Join(bench.home, "slow-link"), "", 0o600)
+	run := bench.start("", "bash", "-c", "echo on; sleep 600.75")
+	bench.until("the run works", func() bool { return strings.Contains(run.out.String(), "on\n") })
+	for range 2 {
+		if err := run.command.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	run.wait(t, 130)
+	bench.until("the run is cancelled", func() bool { return !alive(`^sleep 600\.75`) })
 }
 
 func TestTakesManyRunsOfTheSameFilesAtOnce(t *testing.T) {

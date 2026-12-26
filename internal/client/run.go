@@ -26,6 +26,8 @@ const (
 	RunHere = 75
 	// patience is how long a client tries to get back to a run after its connection broke.
 	patience = 3 * time.Minute
+	// repeated is how soon after a signal another one is taken for the same.
+	repeated = time.Second
 	// interrupted is what a shell reports for a command ended by Ctrl-C.
 	interrupted = 130
 )
@@ -261,13 +263,14 @@ func (follower *follower) listen(request proto.Request, stop <-chan os.Signal) (
 				_ = connection.out.Encode(proto.Request{Op: proto.OpCancel})
 				connection.in.Close()
 				// The worker closes the connection once it has read the request. A second signal doesn't
-				// wait for that.
+				// wait for that, unless it is the first one again, passed on by a program around this one.
+				asked := time.Now()
 				for waiting := true; waiting; {
 					select {
 					case arrived := <-arrivals:
 						waiting = arrived.err == nil
 					case <-stop:
-						waiting = false
+						waiting = time.Since(asked) < repeated
 					}
 				}
 			}
