@@ -87,6 +87,14 @@ The installer makes a systemd service of your user and turns on lingering, which
 you are logged out. To remove it: `systemctl --user disable --now heavylane`, then delete
 `~/.local/share/heavylane`, `~/.config/heavylane` and `~/.local/bin/heavylane` on the worker.
 
+## In a script or a hook
+
+The command's output comes on stdout, what it wrote to stderr included. Heavylane's own lines go to
+stderr. A hook whose stderr is what the agent reads has to send the output there: `>&2`.
+
+The time limit of a check counts from its start, and a run stopped at it exits with 124. Waiting in the
+queue has no limit, so give the hook or the script around it a long one.
+
 ## When the worker is away
 
 `heavylane run` exits with 75 when the worker can't be reached or doesn't take the command, so a
@@ -99,7 +107,9 @@ heavylane run -- "$@" || code=$?
 exec flock "$XDG_RUNTIME_DIR/heavy-checks.lock" "$@"   # one at a time, on this machine
 ```
 
-A run whose worker is lost midway also ends this way, after three minutes of trying to get back to it.
+When only the connection breaks, the run goes on and the client gets back to it by itself. When the
+worker restarts, the runs in progress start over. When the worker doesn't come back, the client gives
+up after three minutes of trying and exits with 75 as well.
 
 ## Limits of the design
 
