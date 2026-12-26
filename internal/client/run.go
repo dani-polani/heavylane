@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dani-polani/heavylane/internal/config"
 	"github.com/dani-polani/heavylane/internal/proto"
@@ -53,6 +54,11 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 		terminal.note("not on the worker: "+format, args...)
 		return RunHere, nil
 	}
+	if os.Getenv(proto.InsideVariable) == "1" {
+		// A check that starts another one. It works within the limits of the run around it: a run of
+		// its own could wait for room this one holds.
+		return 1, become(options.Argv)
+	}
 	if settings.Worker == "" {
 		return here("this machine has none")
 	}
@@ -71,9 +77,22 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	if !found {
 		return here("%s doesn't send %q there", config.ProjectFile, strings.Join(options.Argv, " "))
 	}
+	for _, word := range options.Argv {
+		if !utf8.ValidString(word) {
+			return here("%q is not UTF-8", word)
+		}
+	}
 	taken, err := snapshot.Take(".")
 	if err != nil {
 		return 1, err
+	}
+	for _, artifact := range project.Artifacts {
+		// Both sides empty the place before they fill it.
+		if holds, err := taken.Holds(artifact); err != nil {
+			return 1, err
+		} else if holds {
+			return 1, fmt.Errorf("artifact %q in %s: the project's own files are there; name a place only the checks write, and let git ignore it", artifact, config.ProjectFile)
+		}
 	}
 	job := project.Job(check, options.Argv, os.LookupEnv)
 	job.Label, job.Dir = taken.Branch, taken.Dir
@@ -87,11 +106,15 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 		return here("%s", unreachable.reason)
 	}
 	if err != nil {
-		return 1, err
+		return here("%v", err)
 	}
-	follower := &follower{settings: settings, terminal: terminal, root: taken.Root, run: run, counted: true}
+	follower := &follower{settings: settings, terminal: terminal, root: taken.Root, job: &job, run: run, counted: true}
 	code, err := follower.follow(request)
+	if refusal := (refused{}); errors.As(err, &refusal) && follower.run == 0 {
+		return here("%s", refusal.reason)
+	}
 	if unreachable := (lost{}); errors.As(err, &unreachable) {
+		// The run may still go on there. It harms nothing, and its answer won't come.
 		return here("%s, for %s", unreachable.reason, patience)
 	}
 	return code, err
@@ -115,7 +138,7 @@ func prepare(settings config.Client, taken snapshot.Snapshot, job proto.Job, aga
 	if err := taken.Push(remote(settings, opened.Repo)); err != nil {
 		return 0, proto.Request{}, err
 	}
-	return 0, proto.Request{Op: proto.OpSubmit, Job: &job}, nil
+	return 0, proto.Request{Op: proto.OpSubmit, Job: &job, Again: again}, nil
 }
 
 // Watch shows a run's output from its start, without the run depending on it.
@@ -127,8 +150,10 @@ func Watch(settings config.Client, run int, terminal Terminal) (int, error) {
 type follower struct {
 	settings config.Client
 	terminal Terminal
-	// root is where the artifacts of a failed run go. Empty for an onlooker, who gets none.
+	// root is where the artifacts of a failed run go, and job is what was asked for. An onlooker has
+	// neither and gets no artifacts.
 	root    string
+	job     *proto.Job
 	run     int
 	offset  int64
 	counted bool
@@ -149,20 +174,23 @@ func (follower *follower) follow(request proto.Request) (int, error) {
 		if errors.Is(err, errStopped) {
 			return interrupted, err
 		}
-		if unreachable := (lost{}); !errors.As(err, &unreachable) || follower.run == 0 {
+		if unreachable := (lost{}); !errors.As(err, &unreachable) || follower.run == 0 && follower.job == nil {
 			return 1, err
 		}
 		if broken.IsZero() || follower.offset > before {
 			broken = time.Now()
-			follower.terminal.note("%v; the run goes on, getting back to it", err)
+			follower.terminal.note("%v; getting back to the run", err)
 		}
 		if time.Since(broken) > patience {
 			return 1, err
 		}
 		select {
 		case <-stop:
-			return interrupted, fmt.Errorf("stopped, but the worker couldn't be told: run %d goes on there", follower.run)
+			return interrupted, errors.New("stopped, but the worker couldn't be told: the run may go on there")
 		case <-time.After(5 * time.Second):
+		}
+		if follower.run == 0 {
+			continue // The worker may have taken the job or not. It takes it once, however often it is sent.
 		}
 		operation := proto.OpWatch
 		if follower.counted {
@@ -232,6 +260,9 @@ func (follower *follower) show(event proto.Event) *proto.Run {
 		_, _ = follower.terminal.Out.Write(event.Log)
 	case event.Run != nil:
 		run := event.Run
+		if follower.run == 0 && follower.job != nil && run.Job.Ref != follower.job.Ref {
+			follower.terminal.note("the same check of this code came first, joining run %d", run.ID)
+		}
 		follower.run = run.ID
 		if run.State == proto.Finished {
 			return run
@@ -258,11 +289,11 @@ func (follower *follower) conclude(run proto.Run) (int, error) {
 		used = "before it started"
 	}
 	follower.terminal.note("run %d %s %s: %s", run.ID, run.Outcome, used, run.Problem)
-	if run.HasArtifacts && follower.root != "" {
-		if err := fetchArtifacts(follower.settings, run, follower.root); err != nil {
+	if run.HasArtifacts && follower.job != nil {
+		if err := fetchArtifacts(follower.settings, run, follower.job.Artifacts, follower.root); err != nil {
 			follower.terminal.note("its artifacts didn't come: %v", err)
 		} else {
-			follower.terminal.note("what it left is in %s", strings.Join(run.Job.Artifacts, ", "))
+			follower.terminal.note("what it left is in %s", strings.Join(follower.job.Artifacts, ", "))
 		}
 	}
 	if run.Exit == RunHere {

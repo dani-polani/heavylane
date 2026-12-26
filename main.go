@@ -1,4 +1,5 @@
-// Heavylane queues the heavy checks of every project and agent and runs them on another machine.
+// Heavylane queues the heavy checks of every project and agent and runs them within limits, on this
+// machine or another one.
 package main
 
 import (
@@ -23,20 +24,20 @@ import (
 	"github.com/dani-polani/heavylane/internal/worker"
 )
 
-const usage = `heavylane runs heavy checks on another machine, in one queue for every project.
+const usage = `heavylane runs heavy checks in one queue for every project, on this machine or another.
 
-On the machine you work on:
+Where you work:
   heavylane run [--priority low|normal|high] [--again] [--] <command>...
-                          send the working folder and run the command there;
-                          exits with the command's code, or with 75 when the
-                          worker didn't take it and it should run here
+                          run the command on the worker, on the files as they
+                          are here; exits with the command's code, or with 75
+                          when the worker didn't take it
   heavylane list [--json] what runs, what waits, what finished last
   heavylane log <run>     show a run's output, following it if it still runs
   heavylane cancel <run>  stop a run
   heavylane guide         how to use it, for people and coding agents
 Through a script: HEAVYLANE_PRIORITY=high, HEAVYLANE_AGAIN=1.
 
-On the worker:
+On the worker, which may be the same machine:
   heavylane worker [--cpus N] [--memory 28G] [--keep 72h] [--root DIR]
                           keep the queue and run what comes
   heavylane connect       pass a client's request from SSH to the worker
@@ -92,7 +93,7 @@ func dispatch(command string, args []string) (int, error) {
 		return client.Run(settings, options, terminal)
 	}
 	if settings.Worker == "" {
-		return 1, errors.New(`no worker: put worker = "user@host" into ~/.config/heavylane/config.toml`)
+		return 1, errors.New(`no worker: put worker = "local" or "user@host" into ~/.config/heavylane/config.toml`)
 	}
 	switch command {
 	case "list":

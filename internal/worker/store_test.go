@@ -25,7 +25,7 @@ func TestForgetsOldRunsWithTheirCode(t *testing.T) {
 	commit := strings.TrimSpace(run(t, repository, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit-tree", tree, "-m", "files"))
 	for _, ref := range []string{"refs/heavylane/old", "refs/heavylane/new"} {
 		run(t, repository, "update-ref", ref, commit)
-		if _, err := worker.submit(proto.Job{Project: "shop", Commit: commit, Ref: ref, CPUs: 1, Memory: 1}); err != nil {
+		if _, err := worker.submit(proto.Job{Project: "shop", Commit: commit, Ref: ref, CPUs: 1, Memory: 1}, true); err != nil {
 			t.Fatal(err)
 		}
 	}

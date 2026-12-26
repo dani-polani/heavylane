@@ -9,11 +9,16 @@ import (
 
 // Client says how this machine reaches the worker.
 type Client struct {
-	// Worker is an SSH destination: a host, user@host or an alias from ~/.ssh/config.
+	// Worker is Local, or an SSH destination: a host, user@host or an alias from ~/.ssh/config.
 	Worker string `toml:"worker"`
-	// Command starts heavylane on the worker. SSH starts it in the home folder.
+	// Command starts heavylane on a worker reached over SSH, which starts it in the home folder.
 	Command string `toml:"command"`
 }
+
+// Local is the worker that runs on this same machine and is reached without SSH.
+const Local = "local"
+
+func (client Client) Local() bool { return client.Worker == Local }
 
 // WorkerVariable overrides the worker from the settings file. Set and empty, it means no worker.
 const WorkerVariable = "HEAVYLANE_WORKER"

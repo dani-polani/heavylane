@@ -3,9 +3,12 @@ package worker
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dani-polani/heavylane/internal/proto"
@@ -42,16 +45,19 @@ func (worker *Worker) load() error {
 	for _, entry := range entries {
 		id, err := strconv.Atoi(entry.Name())
 		if err != nil {
-			return fmt.Errorf("unexpected %s among the runs", entry.Name())
+			log.Printf("%s among the runs is none, left alone", entry.Name())
+			continue
 		}
 		worker.last = max(worker.last, id)
+		run := &tracked{left: time.Now()}
 		content, err := os.ReadFile(filepath.Join(worker.folder(id), "run.json"))
-		if err != nil {
-			return err
+		if err == nil {
+			err = json.Unmarshal(content, &run.Run)
 		}
-		run := &tracked{Run: proto.Run{}, left: time.Now()}
-		if err := json.Unmarshal(content, &run.Run); err != nil {
-			return fmt.Errorf("run %d: %w", id, err)
+		if err != nil {
+			// The machine stopped while the run was being written. One such run must not hold up the rest.
+			log.Printf("run %d can't be read and is left out: %v", id, err)
+			continue
 		}
 		if run.State == proto.Running {
 			if err := worker.note(id, "the worker restarted, starting over"); err != nil {
@@ -87,8 +93,49 @@ func (worker *Worker) forget(now time.Time) error {
 			return err
 		}
 		delete(worker.runs, run.ID)
-		if err := git(worker.repository(run.Job.Project, proto.Format(run.Job.Commit)), "update-ref", "-d", run.Job.Ref); err != nil {
+		if err := worker.discard(run.Job); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// discard lets git drop the code pushed for a job.
+func (worker *Worker) discard(job proto.Job) error {
+	return git(worker.repository(job.Project, proto.Format(job.Commit)), "update-ref", "-d", job.Ref)
+}
+
+// prune drops code no run came for: its client went away between the push and the request.
+func (worker *Worker) prune(now time.Time) error {
+	worker.mutex.Lock()
+	claimed := map[string]bool{}
+	for _, run := range worker.runs {
+		claimed[run.Job.Ref] = true
+	}
+	worker.mutex.Unlock()
+	repositories, err := filepath.Glob(filepath.Join(worker.root, "repos", "*.git"))
+	if err != nil {
+		return err
+	}
+	for _, repository := range repositories {
+		listing := exec.Command("git", "for-each-ref", "--format=%(refname) %(committerdate:unix)", "refs/heavylane/")
+		listing.Dir = repository
+		refs, err := listing.Output()
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(refs)) {
+			ref, date, _ := strings.Cut(strings.TrimSpace(line), " ")
+			seconds, err := strconv.ParseInt(date, 10, 64)
+			if err != nil {
+				return err
+			}
+			if claimed[ref] || now.Sub(time.Unix(seconds, 0)) <= unclaimed {
+				continue
+			}
+			if err := git(repository, "update-ref", "-d", ref); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

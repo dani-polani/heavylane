@@ -82,8 +82,9 @@ func TestTheWholeCommandHasToMatch(t *testing.T) {
 	}
 	for command, want := range map[string]string{
 		"npm test": "unit", "npm run test cart": "unit", "make e2e-other": "", "make e2e; ls": "", "npm test cart --update": "", "echo make e2e": "",
+		"npm test cart\nbasket": "unit", "npm test cart\nbasket --update": "",
 	} {
-		check, _ := project.Find(strings.Fields(command))
+		check, _ := project.Find(strings.Split(command, " "))
 		if check.Name != want {
 			t.Errorf("%q matched %q, want %q", command, check.Name, want)
 		}
@@ -96,6 +97,8 @@ func TestMistakesInSettingsAreErrors(t *testing.T) {
 		"a size without a unit":       {`"12G"`, `"12"`},
 		"an unknown priority":         {`"low"`, `"lowest"`},
 		"an artifact outside":         {`"test-results"`, `"../results"`},
+		"the project as an artifact":  {`"test-results"`, `"app/.."`},
+		"git's folder as an artifact": {`"test-results"`, `"./.git/hooks"`},
 		"a check without a limit":     {`timeout = "25m"`, ``},
 		"a project name with a slash": {`"shop"`, `"../shop"`},
 		"a broken expression":         {"make e2e", "make (e2e"},

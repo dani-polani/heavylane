@@ -19,13 +19,19 @@ func archive(folder string, artifacts []string, path string) (found bool, err er
 	defer file.Close()
 	compressed := gzip.NewWriter(file)
 	packed := tar.NewWriter(compressed)
+	// Through the root no link in the checkout leads out of it.
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
 	for _, artifact := range artifacts {
-		err := filepath.WalkDir(filepath.Join(folder, artifact), func(path string, entry fs.DirEntry, err error) error {
+		err := fs.WalkDir(root.FS(), filepath.ToSlash(filepath.Clean(artifact)), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.Type().IsRegular() {
 				return err
 			}
 			found = true
-			return pack(packed, folder, path)
+			return pack(packed, root, path)
 		})
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return false, err
@@ -40,12 +46,8 @@ func archive(folder string, artifacts []string, path string) (found bool, err er
 	return true, nil
 }
 
-func pack(packed *tar.Writer, folder, path string) error {
-	name, err := filepath.Rel(folder, path)
-	if err != nil {
-		return err
-	}
-	file, err := os.Open(path)
+func pack(packed *tar.Writer, root *os.Root, path string) error {
+	file, err := root.Open(path)
 	if err != nil {
 		return err
 	}
@@ -54,10 +56,11 @@ func pack(packed *tar.Writer, folder, path string) error {
 	if err != nil {
 		return err
 	}
-	header := &tar.Header{Name: filepath.ToSlash(name), Mode: 0o644, Size: info.Size(), ModTime: info.ModTime()}
+	header := &tar.Header{Name: path, Mode: 0o644, Size: info.Size(), ModTime: info.ModTime()}
 	if err := packed.WriteHeader(header); err != nil {
 		return err
 	}
-	_, err = io.Copy(packed, file)
+	// A file that still grows would not fit its header.
+	_, err = io.CopyN(packed, file, info.Size())
 	return err
 }

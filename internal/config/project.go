@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,7 +50,8 @@ type Check struct {
 type Pattern struct{ *regexp.Regexp }
 
 func (pattern *Pattern) UnmarshalText(text []byte) error {
-	compiled, err := regexp.Compile(`^(?:` + string(text) + `)$`)
+	// A dot stands for a line end too: a script passed to a shell may have several lines.
+	compiled, err := regexp.Compile(`(?s)^(?:` + string(text) + `)$`)
 	pattern.Regexp = compiled
 	return err
 }
@@ -81,8 +83,8 @@ func (project Project) validate() error {
 		return fmt.Errorf("project %q: want lowercase letters, digits and dashes", project.Name)
 	}
 	for _, artifact := range project.Artifacts {
-		if !filepath.IsLocal(artifact) {
-			return fmt.Errorf("artifact %q: want a path inside the project", artifact)
+		if clean := filepath.Clean(artifact); !filepath.IsLocal(artifact) || clean == "." || slices.Contains(strings.Split(clean, "/"), ".git") {
+			return fmt.Errorf("artifact %q: want a file or a folder inside the project that only the checks write", artifact)
 		}
 	}
 	if len(project.Checks) == 0 {

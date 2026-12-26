@@ -10,14 +10,18 @@ import (
 )
 
 // Version changes whenever an older client or worker would misread the other side.
-const Version = 1
+const Version = 2
+
+// InsideVariable is set to 1 for everything a run starts.
+const InsideVariable = "HEAVYLANE"
 
 type Op string
 
 const (
 	// OpOpen asks where to push a project's code and whether a run already answers for the key.
 	OpOpen Op = "open"
-	// OpSubmit queues a job and follows it.
+	// OpSubmit queues a job and follows it, or follows a run that already answers for it. Sent twice
+	// with the same Ref, it still queues one.
 	OpSubmit Op = "submit"
 	// OpAttach follows a run already known to the worker, from a byte of its log.
 	OpAttach Op = "attach"
@@ -40,8 +44,10 @@ type Request struct {
 	// Format is the hash function of the project's repository, sent with OpOpen.
 	Format string `json:"format,omitempty"`
 	Job    *Job   `json:"job,omitempty"`
-	Run    int    `json:"run,omitempty"`
-	Offset int64  `json:"offset,omitempty"`
+	// Again, sent with OpSubmit, asks for a run of its own whatever is known.
+	Again  bool  `json:"again,omitempty"`
+	Run    int   `json:"run,omitempty"`
+	Offset int64 `json:"offset,omitempty"`
 }
 
 // Job is one command to run on one state of a project's code, with what it may use.
@@ -77,9 +83,9 @@ func Format(hash string) string {
 }
 
 // Key names everything the outcome of a job depends on. Two jobs with one key are the same check of
-// the same files, whichever commit holds them.
+// the same files within the same limits, whichever commit holds them.
 func (job Job) Key() string {
-	encoded, err := json.Marshal([]any{job.Project, job.Tree, job.Dir, job.Argv, job.Env, job.Prepare})
+	encoded, err := json.Marshal([]any{job.Project, job.Tree, job.Dir, job.Argv, job.Env, job.Prepare, job.CPUs, job.Memory, job.Timeout})
 	if err != nil {
 		panic(err) // Strings and maps of strings always encode.
 	}

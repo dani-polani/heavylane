@@ -1,11 +1,12 @@
 # heavylane
 
-One queue for the heavy checks of every project and every coding agent, run on another machine.
+One queue for the heavy checks of every project and every coding agent, on the machine you work on or
+on a spare one.
 
 Several agents working side by side each start a browser test suite, a type check and a build, and
-the machine you work on freezes. Heavylane sends those checks over SSH to a spare computer and runs
-as many at once as fit there. For whoever starts a check nothing changes: the same command, the same
-output, the same exit code.
+the machine freezes. Heavylane puts those checks into one queue and runs as many at once as fit into
+the cores and the memory you give it. For whoever starts a check nothing changes: the same command,
+the same output, the same exit code.
 
 ```console
 $ heavylane run -- make e2e
@@ -27,29 +28,54 @@ heavylane: run 41 passed in 8m43s, using up to 9.8G of 12G
 - **Doesn't repeat itself.** A command that already passed on the same files answers at once.
 - **Survives a lost connection and a restart** of the worker.
 
-There is no server to expose, no account and no token. The client starts `ssh`, and the worker
-listens on a socket only its user can open.
+The worker, which keeps the queue, is a service of your user. It listens on a socket only that user
+can open, and clients on other machines reach it through `ssh`. There is no server to expose, no
+account and no token.
 
 Heavylane trusts everyone who can log in as the worker's user: a check may run any command there. It
 is made for your own machines and your own code.
 
 ## Set up
 
-The worker is a Linux machine with systemd, cgroup v2, `git`, `bash` and what your checks call. The
-client needs `git` and `ssh`, with a key the worker accepts.
+The worker needs Linux with systemd and cgroup v2, on x86-64 or arm64, `git`, `bash` and what your
+checks call. The client needs a Unix system and `git`. To build both you need Go 1.25 or later.
 
-1. Build the client: `go install .`
+First build the client, in a clone of this repository: `go install .` puts `heavylane` into
+`$(go env GOPATH)/bin`, which has to be on your `PATH`.
+
+### On one machine
+
+This is the quickest way to try it. The checks run where you work, inside the share you leave them.
+
+1. Install the worker and give it about two thirds of the machine, so that the rest stays free for
+   you. With 16 cores and 32 GB: `scripts/install-worker.sh local --cpus 10 --memory 20G`
+2. Say where it is, in `~/.config/heavylane/config.toml`: `worker = "local"`
+
+### On a spare machine
+
+The checks leave the machine you work on alone, and get all of the other one.
+
+1. Let your SSH key in there, without a question: `ssh -o BatchMode=yes user@host true` has to work.
 2. Install the worker from here: `scripts/install-worker.sh user@host --cpus 16 --memory 26G`. Leave
-   some memory for the system and for containers, which live outside a run's limits. Run the same
-   command to update it later. The runs in progress start over.
-3. Say where the worker is, in `~/.config/heavylane/config.toml`: `worker = "user@host"`
-4. Describe the project's checks in `.heavylane.toml`. The [guide](docs/guide.md) shows how.
+   some memory for the system.
+3. Say where it is, in `~/.config/heavylane/config.toml`: `worker = "user@host"`
 
-Variables every run needs on this worker, such as the path of a browser, go into
-`~/.config/heavylane/worker.env` there, a `NAME=value` a line.
+On macOS the client's settings are in `~/Library/Application Support/heavylane/config.toml`.
 
-`heavylane guide` prints the guide. For coding agents there is a skill in
-[skills/heavylane](skills/heavylane/SKILL.md): link it into their skills folder.
+### Either way
+
+- **Describe the project's checks** in its `.heavylane.toml`. The [guide](docs/guide.md) shows how,
+  and `heavylane guide` prints it.
+- **Give the checks their environment.** They get the worker's, without what your shell's profile
+  sets. If a run can't find `node` or `pnpm`, put the full `PATH` into `~/.config/heavylane/worker.env`
+  on the worker, along with other variables every run needs, a `NAME=value` a line. Then restart it:
+  `systemctl --user restart heavylane`.
+- **Tell your coding agents.** Link [skills/heavylane](skills/heavylane/SKILL.md) into their skills
+  folder, and name the command that runs a check in the project's instructions.
+- **Update** with the command that installed the worker, and `go install .` for the client. The runs
+  in progress start over.
+
+Containers a check starts live outside its limits, so leave room for them as well.
 
 ## When the worker is away
 
@@ -63,9 +89,13 @@ heavylane run -- "$@" || code=$?
 exec flock "$XDG_RUNTIME_DIR/heavy-checks.lock" "$@"   # one at a time, on this machine
 ```
 
+A run whose worker is lost midway also ends this way, after three minutes of trying to get back to it.
+
 ## Limits of the design
 
-- One worker, one user, projects in git. Submodules and Git LFS are not sent.
+- One queue is one worker of one user. `HEAVYLANE_WORKER=user@host` before a command picks another
+  worker for it, but nothing spreads the runs over several.
+- Projects are git repositories. Submodules and Git LFS are not sent.
 - Containers a check starts are outside its limits and are not stopped with it.
 - "The same files" means what git sees. A check that depends on the date, the network or the project's
   history can give another answer: use `--again`. A restarted worker forgets its answers, because its

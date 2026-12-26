@@ -1,8 +1,9 @@
 # Running heavy checks with heavylane
 
-Heavylane runs a project's heavy checks (test suites, type checks, builds made only to test) on
-another machine, the worker. Everyone's checks share one queue there: every project, every
-worktree, every coding agent. The machine you work on stays free.
+Heavylane runs a project's heavy checks (test suites, type checks, builds made only to test) through
+one queue, shared by every project, every worktree and every coding agent. The worker keeps the queue
+and runs as many checks at once as fit into its cores and memory. It is a service on another machine
+or on this same one, and you use it the same way in both cases.
 
 ## Run a check
 
@@ -13,27 +14,32 @@ Many projects wrap this in a script of their own. Use the project's script when 
 - **What runs.** The files as they are on disk now, uncommitted changes and new files included.
   Files git ignores, such as `.env`, stay here. You can go on editing while the check runs: it has
   its own copy.
-- **What you see.** The command's output, as if it ran here, and its exit code. Heavylane's own
-  words go to stderr and start with `heavylane:`.
+- **What you see.** The command's output, as if it ran here, and its exit code. What the command writes
+  to stderr comes on stdout with the rest. Heavylane's own words go to stderr and start with
+  `heavylane:`.
 - **How long to wait.** The command returns when the check ends, so give it a long timeout or run it
   in the background. While the check waits in the queue it says what is ahead. Waiting is normal.
-  Don't start the same check again or run it here to go around the queue.
+  Don't start the same check again or run it directly to go around the queue. When the worker is on
+  this machine, that takes the cores the queue shares out.
 - **After a failure.** The files the check left (traces, screenshots) are put where the command
-  would have left them here.
+  would have left them here, in place of older ones.
 - **The same code twice.** When these files already passed the same command, the earlier output comes
-  back at once. It counts as having run the check. A failure is never an answer. `HEAVYLANE_AGAIN=1`
-  before the project's own command (or `--again` after `heavylane run`) runs it anew, to look for a
-  test that fails now and then.
+  back at once. It counts as having run the check. A failure is never an answer, and one after a pass
+  takes the pass back. `HEAVYLANE_AGAIN=1` before the project's own command (or `--again` after
+  `heavylane run`) runs it anew, to look for a test that fails now and then.
 - **Stopping.** Ctrl-C or SIGTERM stops the check on the worker too. A broken connection doesn't:
   the client gets back to the run by itself.
+- **A check that starts another one.** Inside a run `heavylane run` is the command itself, within the
+  limits of that run.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| the command's own | the check ran |
+| the command's own | the check ran. A command that itself exits with 75 is reported as 1. |
+| 1 | also a mistake in `.heavylane.toml`, which is said on stderr |
 | 124 | stopped at its time limit |
-| 75 | the worker didn't take it: it can't be reached, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
+| 75 | the worker didn't take it: it can't be reached, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
 | 130 | stopped by you |
 
 ## Look at the queue
@@ -57,7 +63,8 @@ project = "shop"
 # Run before every command, in the project's root. The checkout is kept between runs, ignored
 # files with it, so installing dependencies again takes a moment.
 prepare = "npm ci --prefer-offline"
-# What a failed run sends back.
+# What a failed run sends back. Name places only the checks write, ignored by git: both sides empty
+# them before they fill them.
 artifacts = ["test-results"]
 # Variables taken from the client's environment.
 pass_env = ["SPEC"]

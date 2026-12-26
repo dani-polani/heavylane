@@ -43,12 +43,24 @@ timeout = "60s"
 priority = "normal"
 `
 
-// fakeSSH drops its options and the host, and runs the rest from the worker's home folder.
+// fakeSSH drops its options and the host, and runs the rest from the worker's home folder. A file
+// named lose-<operation> there makes it pass one such request on and lose the answer.
 const fakeSSH = `#!/usr/bin/env bash
 while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done
 [[ $1 == worker ]] || { echo "ssh: no host $1" >&2; exit 255; }
 shift
-cd "$WORKER_HOME" && exec bash -c "$*"
+cd "$WORKER_HOME"
+if [[ $* == *" connect" ]]; then
+  IFS= read -r request
+  for lost in lose-*; do
+    if [[ $request == *'"op":"'"${lost#lose-}"'"'* ]] && rm "$lost"; then
+      printf '%s\n' "$request" | bash -c "$*" >/dev/null
+      exit 255
+    fi
+  done
+  exec bash -c "$*" < <(printf '%s\n' "$request"; exec cat)
+fi
+exec bash -c "$*"
 `
 
 type bench struct {
@@ -57,6 +69,7 @@ type bench struct {
 	env        []string
 	program    string
 	home       string
+	capacity   []string
 	worker     *exec.Cmd
 }
 
@@ -72,7 +85,7 @@ func newBenchHashing(t *testing.T, format string) *bench {
 		t.Skip("needs a systemd user session")
 	}
 	folder := t.TempDir()
-	bench := &bench{t: t, repository: filepath.Join(folder, "shop"), home: filepath.Join(folder, "home"), program: filepath.Join(folder, "heavylane")}
+	bench := &bench{t: t, repository: filepath.Join(folder, "shop"), home: filepath.Join(folder, "home"), program: filepath.Join(folder, "heavylane"), capacity: []string{"--cpus", "2", "--memory", "1G"}}
 	bench.command("", "go", "build", "-o", bench.program, ".")
 	bin := filepath.Join(folder, "bin")
 	bench.write(filepath.Join(bin, "ssh"), fakeSSH, 0o755)
@@ -80,19 +93,26 @@ func newBenchHashing(t *testing.T, format string) *bench {
 	if err := os.MkdirAll(bench.home, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The path of a socket holds about a hundred characters, fewer than a test's folder may take.
+	socket := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("heavylane-test-%d.sock", os.Getpid()))
 	bench.env = append(os.Environ(),
 		"PATH="+bin+":"+os.Getenv("PATH"), "WORKER_HOME="+bench.home, "XDG_CONFIG_HOME="+filepath.Join(folder, "config"),
-		"HEAVYLANE_SOCKET="+filepath.Join(folder, fmt.Sprintf("heavylane-test-%d.sock", os.Getpid())),
+		"HEAVYLANE_SOCKET="+socket, "HEAVYLANE=", "HEAVYLANE_WORKER=worker", "HEAVYLANE_AGAIN=", "HEAVYLANE_PRIORITY=",
 	)
 
 	bench.write(filepath.Join(bench.repository, ".heavylane.toml"), projectSettings, 0o600)
 	bench.write(filepath.Join(bench.repository, ".gitignore"), "results\n", 0o600)
+	bench.repositoryHashing(format)
+	bench.startWorker()
+	t.Cleanup(func() { bench.stopWorker(); bench.sweep(); os.Remove(socket) })
+	return bench
+}
+
+func (bench *bench) repositoryHashing(format string) {
+	bench.t.Helper()
 	bench.command(bench.repository, "git", "init", "--quiet", "-b", "main", "--object-format="+format)
 	bench.command(bench.repository, "git", "add", ".")
 	bench.command(bench.repository, "git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "first")
-	bench.startWorker()
-	t.Cleanup(func() { bench.stopWorker(); bench.sweep() })
-	return bench
 }
 
 func (bench *bench) write(path, content string, mode os.FileMode) {
@@ -116,7 +136,7 @@ func (bench *bench) command(dir, name string, args ...string) {
 
 func (bench *bench) startWorker() {
 	bench.t.Helper()
-	bench.worker = exec.Command(bench.program, "worker", "--cpus", "2", "--memory", "1G", "--root", filepath.Join(bench.home, "state"))
+	bench.worker = exec.Command(bench.program, append([]string{"worker", "--root", filepath.Join(bench.home, "state")}, bench.capacity...)...)
 	bench.worker.Env = bench.env
 	bench.worker.Stderr = os.Stderr
 	if err := bench.worker.Start(); err != nil {
@@ -136,6 +156,18 @@ func (bench *bench) stopWorker() {
 
 func (bench *bench) sweep() {
 	_ = exec.Command("systemctl", "--user", "stop", fmt.Sprintf("heavylane-test-%d-run-*.scope", os.Getpid())).Run()
+}
+
+// refs lists the code the worker keeps for its runs.
+func (bench *bench) refs() []string {
+	bench.t.Helper()
+	listing := exec.Command("git", "for-each-ref", "--format=%(refname)", "refs/heavylane/")
+	listing.Dir = filepath.Join(bench.home, "state", "repos", "shop.git")
+	output, err := listing.Output()
+	if err != nil {
+		bench.t.Fatal(err)
+	}
+	return strings.Fields(string(output))
 }
 
 func (bench *bench) until(what string, true func() bool) {
@@ -247,6 +279,15 @@ func TestTakesARepositoryThatHashesWithSHA256(t *testing.T) {
 	run := bench.start("", "bash", "-c", "git rev-parse --show-object-format")
 	run.wait(t, 0)
 	run.expect(t, "prepared\nsha256\n", "run 1 passed")
+
+	// The project began anew with the usual hashes, under the same name.
+	if err := os.RemoveAll(filepath.Join(bench.repository, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	bench.repositoryHashing("sha1")
+	anew := bench.start("", "bash", "-c", "git rev-parse --show-object-format")
+	anew.wait(t, 0)
+	anew.expect(t, "prepared\nsha1\n", "run 2 passed")
 }
 
 func TestAFailureKeepsItsCodeAndBringsItsArtifacts(t *testing.T) {
@@ -268,16 +309,61 @@ func TestAFailureKeepsItsCodeAndBringsItsArtifacts(t *testing.T) {
 	repeated.expect(t, "prepared\n", "run 2 failed")
 }
 
+func TestAFailedRunHarmsNothingHere(t *testing.T) {
+	bench := newBench(t)
+	old := filepath.Join(bench.repository, "results", "old")
+	bench.write(old, "from before", 0o600)
+	bench.write(filepath.Join(bench.home, "lose-artifacts"), "", 0o600)
+	lost := bench.start("", "bash", "-c", "mkdir results; echo new >results/new; exit 3")
+	lost.wait(t, 3)
+	lost.expect(t, "prepared\n", "its artifacts didn't come")
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("the old results went before the new ones came: %v", err)
+	}
+
+	settings := filepath.Join(bench.repository, ".heavylane.toml")
+	bench.write(settings, strings.Replace(projectSettings, `["results"]`, `["results", "src"]`, 1), 0o600)
+	bench.write(filepath.Join(bench.repository, "src", "main"), "mine", 0o600)
+	refused := bench.start("", "bash", "-c", "exit 3")
+	refused.wait(t, 1)
+	refused.expect(t, "", `artifact "src"`, "the project's own files are there")
+}
+
+func TestTheCommandArrivesWordForWord(t *testing.T) {
+	bench := newBench(t)
+	words := []string{"$HOME", "${HOME}", "$$", "$UNSET", "a  b", "it's", `"q"`, `back\slash`, "*", "", "new\nline", "-x", "%h"}
+	run := bench.start("", append([]string{"bash", "-c", `printf '<%s>' "$@"`, "bash"}, words...)...)
+	run.wait(t, 0)
+	run.expect(t, "prepared\n<"+strings.Join(words, "><")+">")
+}
+
+func TestAFailureTakesAnEarlierPassBack(t *testing.T) {
+	bench := newBench(t)
+	broken := filepath.Join(bench.home, "broken")
+	script := fmt.Sprintf("[ ! -e %s ]", broken)
+	bench.start("", "bash", "-c", script).wait(t, 0)
+	bench.write(broken, "", 0o600)
+	bench.start("", "--again", "bash", "-c", script).wait(t, 1)
+	after := bench.start("", "bash", "-c", script)
+	after.wait(t, 1)
+	after.expect(t, "prepared\n", "run 3 failed")
+}
+
 func TestLimitsHold(t *testing.T) {
 	bench := newBench(t)
 	slow := bench.start("", "sleep", "30.25")
 	slow.wait(t, 124)
 	slow.expect(t, "prepared\n", "timed out", "stopped at its time limit, 2s")
 
+	bench.write(filepath.Join(bench.repository, ".heavylane.toml"), strings.Replace(projectSettings, `'sleep .*'`, `'(sleep|env) .*'`, 1), 0o600)
+	calm := bench.start("", "env", "bash", "-c", "trap 'exit 0' TERM; echo on; sleep 30.25 & wait")
+	calm.wait(t, 124)
+	calm.expect(t, "prepared\non\n", "run 2 timed out")
+
 	bench.write(filepath.Join(bench.repository, "eat.sh"), "x=$(head -c 200M /dev/zero | tr '\\0' x); echo ${#x}", 0o600)
 	hungry := bench.start("", "bash", "eat.sh")
 	_ = hungry.command.Wait()
-	hungry.expect(t, "prepared\n", "run 2 out of memory", "ran out of its memory, 64M")
+	hungry.expect(t, "prepared\n", "run 3 out of memory", "ran out of its memory, 64M")
 
 	bench.write(filepath.Join(bench.repository, "leave.sh"), "setsid sleep 987.125 >/dev/null 2>&1 & echo left", 0o600)
 	left := bench.start("", "bash", "leave.sh")
@@ -318,6 +404,83 @@ func TestTakesManyRunsOfTheSameFilesAtOnce(t *testing.T) {
 	}
 }
 
+func TestTheSameCheckAskedForManyTimesAtOnceRunsOnce(t *testing.T) {
+	bench := newBench(t)
+	count := filepath.Join(bench.home, "count")
+	var runs []*run
+	for range 6 {
+		runs = append(runs, bench.start("", "bash", "-c", fmt.Sprintf("echo x >>%s; sleep 1", count)))
+	}
+	for _, run := range runs {
+		run.wait(t, 0)
+	}
+	if content, _ := os.ReadFile(count); string(content) != "x\n" {
+		t.Errorf("the command ran %d times", len(content)/2)
+	}
+	if refs := bench.refs(); len(refs) != 1 {
+		t.Errorf("code kept for one run: %v", refs)
+	}
+}
+
+func TestALostAnswerDoesNotStartASecondRun(t *testing.T) {
+	bench := newBench(t)
+	count := filepath.Join(bench.home, "count")
+	bench.write(filepath.Join(bench.home, "lose-submit"), "", 0o600)
+	run := bench.start("", "--again", "bash", "-c", fmt.Sprintf("echo x >>%s; echo done", count))
+	run.wait(t, 0)
+	run.expect(t, "prepared\ndone\n", "getting back to the run", "run 1 passed")
+	if content, _ := os.ReadFile(count); string(content) != "x\n" {
+		t.Errorf("the command ran %d times", len(content)/2)
+	}
+}
+
+func TestAWorkerStartsOverWhateverItFinds(t *testing.T) {
+	bench := newBench(t)
+	run := bench.start("", "bash", "-c", "echo on; sleep 600.75")
+	bench.until("the run works", func() bool { return strings.Contains(run.out.String(), "on\n") })
+	bench.stopWorker()
+	// The machine stopped before the first state of run 2 was written, and in the middle of run 3's.
+	bench.write(filepath.Join(bench.home, "state", "runs", "2", "run.json.new"), "{", 0o600)
+	bench.write(filepath.Join(bench.home, "state", "runs", "3", "run.json"), "", 0o600)
+	bench.capacity = []string{"--cpus", "1", "--memory", "1G"}
+	bench.startWorker()
+	run.wait(t, 1)
+	run.expect(t, run.out.String(), "wants 2 cores and 64M, more than the worker's 1 and 1G")
+
+	tooBig := bench.start("", "bash", "-c", "echo hi")
+	tooBig.wait(t, 75)
+	tooBig.expect(t, "", "not on the worker", "wants 2 cores")
+	small := bench.start("", "sleep", "0.1")
+	small.wait(t, 0)
+	small.expect(t, "prepared\n", "run 4 passed")
+	if refs := bench.refs(); len(refs) != 2 {
+		t.Errorf("code kept for two runs: %v", refs)
+	}
+}
+
+func TestWorksOnThisMachineWithoutSSH(t *testing.T) {
+	bench := newBench(t)
+	bench.write(filepath.Join(bench.home, "..", "bin", "ssh"), "#!/bin/sh\nexit 255\n", 0o755)
+	bench.env = append(bench.env, "HEAVYLANE_WORKER=local")
+	bench.stopWorker()
+	bench.startWorker()
+	bench.write(filepath.Join(bench.repository, "word"), "hello", 0o600)
+	failed := bench.start("", "bash", "-c", "cat word; mkdir results; echo trace >results/new; exit 4")
+	failed.wait(t, 4)
+	failed.expect(t, "prepared\nhello", "run 1 failed", "what it left is in results")
+	if _, err := os.Stat(filepath.Join(bench.repository, "results", "new")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestACheckInsideARunJoinsIt(t *testing.T) {
+	bench := newBench(t)
+	bench.env = append(bench.env, "HEAVYLANE_WORKER=local")
+	run := bench.start("", "bash", "-c", bench.program+" run -- bash -c 'echo inside; exit 5'")
+	run.wait(t, 5)
+	run.expect(t, "prepared\ninside\n", "run 1 failed")
+}
+
 func TestSurvivesALostConnectionAndARestart(t *testing.T) {
 	bench := newBench(t)
 	gate := filepath.Join(bench.home, "gate")
@@ -325,7 +488,7 @@ func TestSurvivesALostConnectionAndARestart(t *testing.T) {
 	run := bench.start("", "bash", "-c", script)
 	bench.until("the run works", func() bool { return strings.Contains(run.out.String(), "one\n") })
 	bench.command("", "pkill", "-f", "^"+bench.program+" connect")
-	bench.until("the client notices", func() bool { return strings.Contains(run.notes.String(), "getting back to it") })
+	bench.until("the client notices", func() bool { return strings.Contains(run.notes.String(), "getting back to the run") })
 	bench.write(gate, "", 0o600)
 	run.wait(t, 0)
 	run.expect(t, "prepared\none\ntwo\n", "run 1 passed")

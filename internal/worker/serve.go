@@ -61,7 +61,7 @@ func (client *client) answer() error {
 		}
 		return client.out.Encode(proto.Event{Repo: repository, Known: worker.known(request.Key)})
 	case proto.OpSubmit:
-		run, err := worker.submit(*request.Job)
+		run, err := worker.submit(*request.Job, request.Again)
 		if err != nil {
 			return client.refuse(err)
 		}

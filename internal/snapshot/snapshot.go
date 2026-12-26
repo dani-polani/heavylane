@@ -70,6 +70,12 @@ func Take(dir string) (Snapshot, error) {
 	return Snapshot{Root: root, Dir: filepath.Clean("./" + below), Branch: branch, Commit: commit, Tree: tree, Ref: "refs/heavylane/" + rand.Text()}, nil
 }
 
+// Holds tells whether the snapshot has files at a path from its root.
+func (snapshot Snapshot) Holds(path string) (bool, error) {
+	files, err := git(snapshot.Root, nil, "--literal-pathspecs", "ls-tree", "-r", "--name-only", snapshot.Tree, "--", filepath.Clean(path))
+	return files != "", err
+}
+
 // Push sends the snapshot to a repository on the worker.
 func (snapshot Snapshot) Push(remote string) error {
 	_, err := git(snapshot.Root, nil, "push", "--quiet", "--no-verify", remote, snapshot.Commit+":"+snapshot.Ref)
@@ -118,5 +124,6 @@ func git(dir string, env []string, args ...string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(complaint.String()))
 	}
-	return strings.TrimSpace(string(output)), nil
+	// Only git's own line end goes: the name of a folder may begin or end with a space.
+	return strings.TrimSuffix(string(output), "\n"), nil
 }

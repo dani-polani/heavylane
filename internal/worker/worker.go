@@ -16,8 +16,12 @@ import (
 	"github.com/dani-polani/heavylane/internal/queue"
 )
 
-// abandoned is how long a run waits in the queue with nobody following it before it is dropped.
-const abandoned = 10 * time.Minute
+const (
+	// abandoned is how long a run waits in the queue with nobody following it before it is dropped.
+	abandoned = 10 * time.Minute
+	// unclaimed is how long pushed code is kept for a client that hasn't asked for its run yet.
+	unclaimed = time.Hour
+)
 
 type Settings struct {
 	// Name begins the names of the scopes the runs live in.
@@ -73,14 +77,26 @@ func New(settings Settings) (*Worker, error) {
 	if err := worker.load(); err != nil {
 		return nil, err
 	}
+	for _, run := range worker.runs {
+		if run.State == proto.Waiting && !worker.capacity.Holds(run.Job) {
+			worker.finish(run, proto.Broken, 1, worker.tooBig(run.Job).Error())
+		}
+	}
 	return worker, nil
 }
 
 // Schedule starts waiting runs as room appears. It never returns.
 func (worker *Worker) Schedule() {
+	var pruned time.Time
 	for {
-		worker.mutex.Lock()
 		now := time.Now()
+		if now.Sub(pruned) > unclaimed {
+			pruned = now
+			if err := worker.prune(now); err != nil {
+				log.Printf("prune code without a run: %v", err)
+			}
+		}
+		worker.mutex.Lock()
 		worker.dropAbandoned(now)
 		if err := worker.forget(now); err != nil {
 			log.Printf("forget old runs: %v", err)
@@ -134,6 +150,11 @@ func (worker *Worker) changedNow(run *tracked) {
 	if err := worker.save(run.Run); err != nil {
 		log.Printf("save run %d: %v", run.ID, err)
 	}
+	worker.wake()
+}
+
+// wake lets everybody who follows a run look at it again. The caller holds the mutex.
+func (worker *Worker) wake() {
 	close(worker.changed)
 	worker.changed = make(chan struct{})
 }
@@ -191,27 +212,33 @@ func (worker *Worker) perform(run *tracked, lane int) (proto.Outcome, int, strin
 			}
 		}
 	}
+	// Asked before the scope is stopped: what is left behind and slow to end times out as well, and
+	// that says nothing about the command.
+	outOfTime := scope.result() == "timeout"
 	// Servers and browsers left behind would hold the lane's ports and keep the scope alive.
 	scope.stop()
-	result := scope.result()
+	outOfMemory := scope.result() == "oom-kill"
+	scope.forget()
 
 	exit := command.ProcessState.ExitCode()
 	if exit < 0 {
 		exit = 1 // Killed by a signal.
 	}
+	// A command may take its end calmly and exit with zero. It still didn't do its work.
+	limited := outOfTime || outOfMemory
 	var stopped *exec.ExitError
 	switch {
-	case err == nil:
+	case err == nil && !limited:
 		return proto.Passed, 0, ""
-	case !errors.As(err, &stopped):
+	case err != nil && !errors.As(err, &stopped):
 		return broken(err)
 	}
 	worker.keepArtifacts(run, folder)
 	switch {
-	case result == "timeout":
+	case outOfTime:
 		return proto.TimedOut, 124, fmt.Sprintf("stopped at its time limit, %s", job.Timeout)
-	case result == "oom-kill":
-		return proto.OutOfMem, exit, fmt.Sprintf("ran out of its memory, %s", config.FormatSize(job.Memory))
+	case outOfMemory:
+		return proto.OutOfMem, max(exit, 1), fmt.Sprintf("ran out of its memory, %s", config.FormatSize(job.Memory))
 	}
 	return proto.Failed, exit, fmt.Sprintf("exit code %d", exit)
 }
@@ -226,43 +253,68 @@ func (worker *Worker) keepArtifacts(run *tracked, folder string) {
 	worker.mutex.Unlock()
 }
 
-// submit queues a job.
-func (worker *Worker) submit(job proto.Job) (*tracked, error) {
-	if !worker.capacity.Holds(job) {
-		return nil, fmt.Errorf("check %q wants %d cores and %s, more than the worker's %d and %s",
-			job.Check, job.CPUs, config.FormatSize(job.Memory), worker.capacity.CPUs, config.FormatSize(worker.capacity.Memory))
-	}
+// submit queues a job, or finds the run that answers for it: the one an earlier try of the same client
+// queued, or one of the same check, unless again asks for a run of its own.
+func (worker *Worker) submit(job proto.Job, again bool) (*tracked, error) {
 	worker.mutex.Lock()
 	defer worker.mutex.Unlock()
-	worker.last++
+	for _, run := range worker.runs {
+		if run.Job.Ref == job.Ref {
+			return run, nil
+		}
+	}
+	if known := worker.answering(job.Key()); known != nil && !again {
+		return known, worker.discard(job)
+	}
+	if !worker.capacity.Holds(job) {
+		return nil, errors.Join(worker.tooBig(job), worker.discard(job))
+	}
 	now := time.Now()
-	run := &tracked{Run: proto.Run{ID: worker.last, Job: job, State: proto.Waiting, Queued: now}, left: now}
+	run := &tracked{Run: proto.Run{ID: worker.last + 1, Job: job, State: proto.Waiting, Queued: now}, left: now}
 	if err := os.Mkdir(worker.folder(run.ID), 0o700); err != nil {
 		return nil, err
 	}
 	if err := worker.save(run.Run); err != nil {
-		return nil, err
+		return nil, errors.Join(err, os.RemoveAll(worker.folder(run.ID)))
 	}
+	worker.last = run.ID
 	worker.runs[run.ID] = run
-	worker.changedNow(run)
+	worker.wake()
 	return run, nil
 }
 
-// known finds the latest run with a key that passed, or may still pass. What passed under an earlier
-// worker doesn't count: the environment may have been another.
+func (worker *Worker) tooBig(job proto.Job) error {
+	return fmt.Errorf("check %q wants %d cores and %s, more than the worker's %d and %s",
+		job.Check, job.CPUs, config.FormatSize(job.Memory), worker.capacity.CPUs, config.FormatSize(worker.capacity.Memory))
+}
+
+// known returns the run that answers for a key.
 func (worker *Worker) known(key string) *proto.Run {
 	worker.mutex.Lock()
 	defer worker.mutex.Unlock()
-	var latest *proto.Run
+	run := worker.answering(key)
+	if run == nil {
+		return nil
+	}
+	copied := run.Run
+	return &copied
+}
+
+// answering finds the latest run with a key, if it passed or may still pass. A failure after a pass
+// takes the pass back. What passed under an earlier worker doesn't count: the environment may have
+// been another. The caller holds the mutex.
+func (worker *Worker) answering(key string) *tracked {
+	var latest *tracked
 	for _, run := range worker.runs {
-		passed := run.Outcome == proto.Passed && run.Started.After(worker.started)
-		usable := !run.cancelled && (run.State != proto.Finished || passed)
-		if usable && run.Job.Key() == key && (latest == nil || run.ID > latest.ID) {
-			copied := run.Run
-			latest = &copied
+		says := !run.cancelled && run.Outcome != proto.Cancelled && run.Outcome != proto.Broken
+		if says && run.Job.Key() == key && (latest == nil || run.ID > latest.ID) {
+			latest = run
 		}
 	}
-	return latest
+	if latest == nil || latest.State != proto.Finished || latest.Outcome == proto.Passed && latest.Started.After(worker.started) {
+		return latest
+	}
+	return nil
 }
 
 // cancel stops a run, whatever it is doing. The caller holds the mutex.

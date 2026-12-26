@@ -40,12 +40,17 @@ func expand(text string, lane int, job proto.Job) string {
 	})
 }
 
-func (worker *Worker) repository(project, format string) string {
-	name := project + ".git"
-	if format != "sha1" {
-		name = project + "." + format + ".git"
+// home names a project's repository and its lanes. A repository holds hashes of one format, so a
+// project that changed its format gets others.
+func home(project, format string) string {
+	if format == "sha1" {
+		return project
 	}
-	return filepath.Join(worker.root, "repos", name)
+	return project + "." + format
+}
+
+func (worker *Worker) repository(project, format string) string {
+	return filepath.Join(worker.root, "repos", home(project, format)+".git")
 }
 
 func (worker *Worker) ensureRepository(project, format string) (string, error) {
@@ -61,7 +66,7 @@ func (worker *Worker) ensureRepository(project, format string) (string, error) {
 // checkout puts the job's files into the lane's folder of the project. What git ignores stays
 // there from earlier runs, apart from the artifacts, which would pass for this run's.
 func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
-	folder := filepath.Join(worker.root, "lanes", job.Project, strconv.Itoa(lane))
+	folder := filepath.Join(worker.root, "lanes", home(job.Project, proto.Format(job.Commit)), strconv.Itoa(lane))
 	if err := worker.ensureCheckout(folder, job); err != nil {
 		return "", err
 	}
@@ -71,8 +76,13 @@ func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
 	if err := git(folder, "clean", "-ffd", "--quiet"); err != nil {
 		return "", err
 	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
 	for _, artifact := range job.Artifacts {
-		if err := os.RemoveAll(filepath.Join(folder, artifact)); err != nil {
+		if err := root.RemoveAll(artifact); err != nil {
 			return "", err
 		}
 	}

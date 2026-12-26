@@ -43,13 +43,14 @@ func TestTakesTheFilesAsTheyAreAndLeavesTheRepositoryAlone(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "deleted")); err != nil {
 		t.Fatal(err)
 	}
+	write(t, root, " app/spaced", "new")
 	head, status := run(t, root, "rev-parse", "HEAD"), run(t, root, "status", "--porcelain")
 
 	taken, err := Take(filepath.Join(root, "app"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files := run(t, root, "ls-tree", "-r", "--name-only", taken.Commit); files != ".gitignore\napp/added\nchanged" {
+	if files := run(t, root, "ls-tree", "-r", "--name-only", taken.Commit); files != " app/spaced\n.gitignore\napp/added\nchanged" {
 		t.Errorf("the snapshot holds:\n%s", files)
 	}
 	if content := run(t, root, "show", taken.Commit+":changed"); content != "new" {
@@ -57,6 +58,14 @@ func TestTakesTheFilesAsTheyAreAndLeavesTheRepositoryAlone(t *testing.T) {
 	}
 	if taken.Dir != "app" || taken.Branch != "main" {
 		t.Errorf("folder %q on branch %q", taken.Dir, taken.Branch)
+	}
+	if spaced, err := Take(filepath.Join(root, " app")); err != nil || spaced.Dir != " app" {
+		t.Errorf("a name that begins with a space became %q, %v", spaced.Dir, err)
+	}
+	for path, want := range map[string]bool{"app": true, "app/added": true, ".env": false, "missing": false} {
+		if holds, err := taken.Holds(path); err != nil || holds != want {
+			t.Errorf("holds %s: %v, %v", path, holds, err)
+		}
 	}
 	if run(t, root, "rev-parse", "HEAD") != head || run(t, root, "status", "--porcelain") != status {
 		t.Error("taking the snapshot changed the repository")

@@ -13,10 +13,23 @@ import (
 )
 
 // script runs the project's prepare step, then the command. The prepare step is a shell of its own,
-// so its first failing line ends it.
+// so its first failing line ends it. The command comes in the environment: systemd-run expands
+// variables in its arguments, in some versions only.
 const script = `bash -euo pipefail -c "$HEAVYLANE_PREPARE" || { status=$?; echo "heavylane: the prepare step failed" >&2; exit $status; }
-unset HEAVYLANE_PREPARE
-cd -- "$1" && shift && exec "$@"`
+command=$HEAVYLANE_COMMAND
+unset HEAVYLANE_PREPARE HEAVYLANE_COMMAND
+eval "$command"`
+
+// commandLine writes the command as the shell reads it: go to the folder, become the program.
+func commandLine(job proto.Job) string {
+	line := "cd -- " + quote("./"+job.Dir) + " && exec --"
+	for _, word := range job.Argv {
+		line += " " + quote(word)
+	}
+	return line
+}
+
+func quote(word string) string { return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'" }
 
 // scope is a systemd scope: everything a run starts, held to its cores, memory and time.
 type scope struct {
@@ -40,17 +53,18 @@ func (scope *scope) command(folder string, lane int, job proto.Job, log *os.File
 		// Chromium moves itself into a scope of its own through the session bus, out of the limits.
 		// With no bus to reach it stays in this one.
 		"--", "env", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent",
-		"bash", "-c", script, "heavylane", "./" + job.Dir,
+		"bash", "-c", script,
 	}
-	command := exec.Command("systemd-run", append(args, job.Argv...)...)
+	command := exec.Command("systemd-run", args...)
 	command.Dir = folder
 	command.Env = os.Environ()
 	for name, value := range job.Env {
 		command.Env = append(command.Env, name+"="+expand(value, lane, job))
 	}
 	command.Env = append(command.Env,
-		"HEAVYLANE=1",
+		proto.InsideVariable+"=1",
 		"HEAVYLANE_PREPARE="+expand(job.Prepare, lane, job),
+		"HEAVYLANE_COMMAND="+commandLine(job),
 		"HEAVYLANE_LANE="+expand("{lane}", lane, job),
 		"HEAVYLANE_PORT="+expand("{port}", lane, job),
 		"HEAVYLANE_CPUS="+expand("{cpus}", lane, job),
@@ -65,16 +79,20 @@ func (scope *scope) stop() {
 	_ = exec.Command("systemctl", "--user", "stop", scope.unit).Run()
 }
 
-// result asks systemd how a stopped scope ended, "timeout" and "oom-kill" among the answers, and
-// lets go of it. A scope that failed is remembered until then.
+// result asks systemd what it thinks of the scope: "success", "timeout" and "oom-kill" are among the
+// answers. A time limit shows from the moment it strikes, before the command hears of it.
 func (scope *scope) result() string {
 	result, err := exec.Command("systemctl", "--user", "show", "--property=Result", "--value", scope.unit).Output()
 	if err != nil {
 		return ""
 	}
-	// It fails for a scope that didn't fail, which systemd has forgotten by itself.
-	_ = exec.Command("systemctl", "--user", "reset-failed", scope.unit).Run()
 	return strings.TrimSpace(string(result))
+}
+
+// forget lets go of a stopped scope, which systemd remembers when it failed.
+func (scope *scope) forget() {
+	// It fails for a scope that didn't.
+	_ = exec.Command("systemctl", "--user", "reset-failed", scope.unit).Run()
 }
 
 // stopAll ends the runs a worker before this one left behind.

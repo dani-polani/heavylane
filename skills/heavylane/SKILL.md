@@ -1,23 +1,26 @@
 ---
 name: heavylane
 description: >-
-  Run heavy checks (test suites, end-to-end tests, type checks, linters) through heavylane, the queue
-  that runs them on another machine. Use before running any such check in a repository with a
+  Run heavy checks (test suites, end-to-end tests, type checks, linters) through heavylane, one queue
+  shared by every project and agent. Use before running any such check in a repository with a
   .heavylane.toml, when output says "heavylane: waiting behind" or "not on the worker", when a check
-  waits or fails on the worker and its log is needed, and when asked to connect a project to the queue.
+  waits or fails on the worker and its log is needed, and when asked to set the queue up or to connect
+  a project to it.
 ---
 
 # Heavylane
 
-One queue runs the heavy checks of every project and agent on another machine, the worker, so the
-machine you work on stays free.
+One queue runs the heavy checks of every project and agent. The worker, which keeps it, is another
+machine or a service on this one. `worker` in `~/.config/heavylane/config.toml` says which: `local` is
+this machine. You use both the same way.
 
 1. Look for the project's own way first: its agent instructions (`AGENTS.md`, `PROJECT.md`,
    `README.md`) name the script or target that goes through the queue. Use it.
 2. With no such script, run the command yourself: `heavylane run -- <command>`. Exit code 75 means the
    worker didn't take it. Then run it here, as the project says.
 3. Give it a long timeout or run it in the background. Waiting in the queue is normal: don't start
-   the check again, don't run it past the queue, don't cancel other agents' runs.
+   the check again, don't run it past the queue, don't cancel other agents' runs. With a worker on
+   this machine a check run past the queue slows down everybody's, yours too.
 
 `heavylane list` shows the queue, `heavylane log <run>` a run's output.
 
@@ -26,6 +29,13 @@ When these files already passed the check, its earlier output comes back at once
 
 Read `heavylane guide` before you set a priority or connect a project. It also describes the settings
 file.
+
+## Set up a worker
+
+The README of heavylane has the steps for both cases. Ask the user which one they want, and how many
+cores and how much memory the checks may take when it is this machine. About two thirds leave it
+usable. Installing puts a service into the user's systemd session and starts it, so do it only when
+asked. Then run one check and see that it finds its tools: the worker doesn't read the shell's profile.
 
 ## Connect a project
 

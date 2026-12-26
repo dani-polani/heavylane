@@ -1,23 +1,26 @@
-// Package client sends checks to the worker over SSH and brings back what came of them.
+// Package client sends checks to the worker, on this machine or over SSH, and brings back what came of
+// them.
 package client
 
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dani-polani/heavylane/internal/config"
 	"github.com/dani-polani/heavylane/internal/proto"
 )
 
-// connection is one request to the worker and its answer, through an ssh process.
+// connection is one request to the worker and its answer, through a process that reaches it: ssh, or
+// this program itself when the worker is on this machine.
 type connection struct {
-	ssh       *exec.Cmd
+	link      *exec.Cmd
 	in        io.WriteCloser
 	out       *json.Encoder
 	events    *json.Decoder
@@ -30,26 +33,45 @@ type lost struct{ reason string }
 
 func (err lost) Error() string { return "no connection to the worker: " + err.reason }
 
+// refused is the worker's own word that it won't do what it was asked.
+type refused struct{ reason string }
+
+func (err refused) Error() string { return err.reason }
+
+func link(settings config.Client) (*exec.Cmd, error) {
+	if settings.Local() {
+		program, err := os.Executable()
+		return exec.Command(program, "connect"), err
+	}
+	return exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "--", settings.Worker, settings.Command+" connect"), nil
+}
+
 func connect(settings config.Client, request proto.Request) (*connection, error) {
-	connection := &connection{ssh: exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", settings.Worker, settings.Command+" connect")}
-	connection.ssh.Stderr = &connection.complaint
+	process, err := link(settings)
+	if err != nil {
+		return nil, err
+	}
+	connection := &connection{link: process}
+	connection.link.Stderr = &connection.complaint
+	// An ssh that shares its connection leaves a process behind, which holds on to its error output.
+	connection.link.WaitDelay = time.Second
 	// A Ctrl-C reaches the whole process group. The client has to outlive it to cancel the run.
-	detach(connection.ssh)
-	in, err := connection.ssh.StdinPipe()
+	detach(connection.link)
+	in, err := connection.link.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := connection.ssh.StdoutPipe()
+	out, err := connection.link.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
-	if err := connection.ssh.Start(); err != nil {
+	if err := connection.link.Start(); err != nil {
 		return nil, lost{err.Error()}
 	}
 	connection.in, connection.out, connection.events = in, json.NewEncoder(in), json.NewDecoder(out)
 	request.Version = proto.Version
-	// A write to a dead ssh fails too, and the first read then says why.
+	// A write to a dead link fails too, and the first read then says why.
 	_ = connection.out.Encode(request)
 	return connection, nil
 }
@@ -66,20 +88,20 @@ func (connection *connection) next() (proto.Event, error) {
 		return proto.Event{}, lost{reason}
 	}
 	if event.Error != "" {
-		return proto.Event{}, errors.New(event.Error)
+		return proto.Event{}, refused{event.Error}
 	}
 	return event, nil
 }
 
 func (connection *connection) close() {
 	connection.in.Close()
-	_ = connection.ssh.Process.Kill()
+	_ = connection.link.Process.Kill()
 	connection.wait()
 }
 
-// wait lets ssh finish its complaint, which matters here. Its exit code says nothing more.
+// wait lets the link finish its complaint, which matters here. Its exit code says nothing more.
 func (connection *connection) wait() {
-	connection.ended.Do(func() { _ = connection.ssh.Wait() })
+	connection.ended.Do(func() { _ = connection.link.Wait() })
 }
 
 // ask makes a request that one event answers.
@@ -94,5 +116,8 @@ func ask(settings config.Client, request proto.Request) (proto.Event, error) {
 
 // remote is the address git pushes to.
 func remote(settings config.Client, repository string) string {
+	if settings.Local() {
+		return repository
+	}
 	return fmt.Sprintf("%s:%s", settings.Worker, repository)
 }
