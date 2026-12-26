@@ -39,7 +39,8 @@ is made for your own machines and your own code.
 
 The worker needs Linux on x86-64 or arm64 with systemd 253 or later (Ubuntu 24.04 and Debian 13 have
 it, Ubuntu 22.04 and Debian 12 don't), cgroup v2, `git`, `bash` and what your checks call. The client
-runs on Linux and macOS and needs `git` 2.34 or later. To build both you need Go 1.25 or later.
+runs on Linux and needs `git` 2.34 or later. It also builds for macOS, but nobody has tried it there
+yet. To build both you need Go 1.25 or later.
 
 First build the client, in a clone of this repository: `go install .` puts `heavylane` into
 `$(go env GOPATH)/bin`, which has to be on your `PATH`.
@@ -103,8 +104,9 @@ A run whose worker is lost midway also ends this way, after three minutes of try
   worker for it, but nothing spreads the runs over several.
 - Projects are git repositories. Submodules and Git LFS are not sent.
 - Containers a check starts are outside its limits and are not stopped with it.
-- A run gets the files without the project's history, branches and uncommitted state. A check that asks
-  git what changed, such as `vitest --changed`, belongs on your own machine.
+- A run gets your files with every uncommitted edit in them, but as a single commit: git there knows
+  neither the project's history nor which files you edited. A check that asks git what changed, such as
+  `vitest --changed`, belongs on your own machine.
 - "The same files" means what git sees. A check that depends on the date or the network can give another
   answer: use `--again`. A restarted worker forgets its answers, because its
   environment may have changed. After installing something on the worker, restart it.

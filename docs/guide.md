@@ -13,8 +13,8 @@ Many projects wrap this in a script of their own. Use the project's script when 
 
 - **What runs.** The files as they are on disk now, uncommitted changes and new files included.
   Files git ignores, such as `.env`, stay here. You can go on editing while the check runs: it has
-  its own copy. That copy is a single commit without your history, branches or uncommitted changes, so
-  a check that asks git what changed finds nothing there. Run such a check here.
+  its own copy. In that copy everything is a single commit: git there knows neither your history nor
+  which files you edited, so a check that asks git what changed finds nothing. Run such a check here.
 - **What you see.** The command's output, as if it ran here, and its exit code. What the command writes
   to stderr comes on stdout with the rest. Heavylane's own words go to stderr and start with
   `heavylane:`.
