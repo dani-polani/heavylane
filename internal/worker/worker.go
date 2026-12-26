@@ -4,6 +4,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -215,7 +216,11 @@ func (worker *Worker) perform(run *tracked, lane int) (proto.Outcome, int, strin
 	}
 	defer output.Close()
 
-	command := scope.command(folder, lane, job, output)
+	started := filepath.Join(worker.folder(run.ID), "started")
+	if err := os.Remove(started); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return broken(err)
+	}
+	command := scope.command(folder, lane, job, started, output)
 	if err := command.Start(); err != nil {
 		return broken(err)
 	}
@@ -240,6 +245,9 @@ func (worker *Worker) perform(run *tracked, lane int) (proto.Outcome, int, strin
 	outOfMemory := scope.result() == "oom-kill"
 	scope.forget()
 
+	if _, err := os.Stat(started); err != nil {
+		return broken(errors.New("systemd-run couldn't start it, the output above says why"))
+	}
 	exit := command.ProcessState.ExitCode()
 	if exit < 0 {
 		exit = 1 // Killed by a signal.

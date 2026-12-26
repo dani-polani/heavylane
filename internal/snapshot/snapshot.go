@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/dani-polani/heavylane/internal/proto"
 )
 
 type Snapshot struct {
@@ -89,8 +91,9 @@ func Holds(root, path string) (bool, error) {
 // The author's settings for pushing are for other places: they could send tags or the commits of
 // submodules along, sign the push, or take another key.
 func (snapshot Snapshot) Push(remote, ssh string) error {
-	_, err := git(snapshot.Root, []string{"GIT_SSH_COMMAND=" + ssh}, "push", "--quiet", "--no-verify",
-		"--recurse-submodules=no", "--no-follow-tags", "--no-signed", remote, snapshot.Commit+":"+snapshot.Ref)
+	_, err := git(snapshot.Root, []string{"GIT_SSH_COMMAND=" + ssh}, "-c", "push.pushOption=", "push", "--quiet", "--no-verify", "--atomic",
+		"--recurse-submodules=no", "--no-follow-tags", "--no-signed", remote,
+		snapshot.Commit+":"+snapshot.Ref, snapshot.Tree+":"+proto.TreeRef(snapshot.Ref))
 	return err
 }
 

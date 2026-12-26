@@ -40,7 +40,7 @@ Many projects wrap this in a script of their own. Use the project's script when 
 | the command's own | the check ran. A command that itself exits with 75 is reported as 1. |
 | 1 | also: a mistake in `.heavylane.toml`, or somebody cancelled the run. Stderr says which. |
 | 124 | stopped at its time limit |
-| 75 | the worker didn't take it: it can't be reached, it couldn't start the run, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
+| 75 | the worker didn't take it: it can't be reached, the files couldn't be sent, it couldn't start the run, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
 | 130 | stopped by you |
 
 ## Look at the queue

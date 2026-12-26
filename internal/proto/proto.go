@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -77,6 +78,15 @@ type Job struct {
 	Memory   int64         `json:"memory"`
 	Timeout  time.Duration `json:"timeout"`
 }
+
+// TreeRef names the files of a snapshot beside its commit. Git looks at such names, not into commits
+// without a parent, to tell which files the other side has already and need not be sent.
+func TreeRef(ref string) string { return ref + treeSuffix }
+
+// IsTreeRef tells such a name from a snapshot's own.
+func IsTreeRef(ref string) bool { return strings.HasSuffix(ref, treeSuffix) }
+
+const treeSuffix = "-tree"
 
 // Format tells the hash function of a repository by one of its hashes.
 func Format(hash string) string {

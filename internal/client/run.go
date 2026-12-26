@@ -82,7 +82,7 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	}
 	taken, err := snapshot.Take(".")
 	if err != nil {
-		return 1, err
+		return here("%v", err)
 	}
 	// Both sides empty these places before they fill them.
 	if err := checkArtifacts(taken.Root, project.Artifacts); err != nil {
@@ -180,8 +180,10 @@ func (follower *follower) follow(request proto.Request) (int, error) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(stop)
-	// Caught, a closed output is an error of the write and not the end of this program.
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	if follower.counted {
+		// Caught, a closed output is an error of the write and not the end of this program.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	}
 
 	var broken time.Time
 	for {

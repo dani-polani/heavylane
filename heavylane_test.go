@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -166,7 +167,7 @@ func (bench *bench) sweep() {
 	_ = exec.Command("systemctl", "--user", "stop", bench.name+"-run-*.scope").Run()
 }
 
-// refs lists the code the worker keeps for its runs.
+// refs lists the snapshots the worker keeps for its runs.
 func (bench *bench) refs() []string {
 	bench.t.Helper()
 	listing := exec.Command("git", "for-each-ref", "--format=%(refname)", "refs/heavylane/")
@@ -175,7 +176,7 @@ func (bench *bench) refs() []string {
 	if err != nil {
 		bench.t.Fatal(err)
 	}
-	return strings.Fields(string(output))
+	return slices.DeleteFunc(strings.Fields(string(output)), func(ref string) bool { return strings.HasSuffix(ref, "-tree") })
 }
 
 func (bench *bench) until(what string, true func() bool) {
@@ -493,7 +494,8 @@ func TestALaneOutlivesWhatARunDoesToIt(t *testing.T) {
 git worktree lock .
 touch "$(git rev-parse --git-dir)/index.lock"
 hooks=$(git rev-parse --git-common-dir)/hooks; mkdir -p "$hooks"
-printf '#!/bin/sh\ntouch %s\n' ` + hooked + ` >"$hooks/post-checkout"; chmod +x "$hooks/post-checkout"`
+printf '#!/bin/sh\ntouch %s\n' ` + hooked + ` >"$hooks/post-checkout"; chmod +x "$hooks/post-checkout"
+chmod a-w .`
 	bench.start("", "bash", "-c", spoil).wait(t, 0)
 	bench.write(filepath.Join(bench.repository, "word"), "hello", 0o600)
 	next := bench.start("", "bash", "-c", "cat word; ls -d node_modules 2>/dev/null; true")
@@ -546,7 +548,7 @@ func TestWorksOnThisMachineWithoutSSH(t *testing.T) {
 func TestACheckInsideARunJoinsIt(t *testing.T) {
 	bench := newBench(t)
 	bench.env = append(bench.env, "HEAVYLANE_WORKER=local")
-	run := bench.start("", "bash", "-c", bench.program+" run -- bash -c 'echo inside; exit 5'")
+	run := bench.start("", "bash", "-c", "heavylane run -- bash -c 'echo inside; exit 5'")
 	run.wait(t, 5)
 	run.expect(t, "prepared\ninside\n", "run 1 failed")
 

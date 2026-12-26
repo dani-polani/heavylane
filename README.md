@@ -51,6 +51,8 @@ This is the quickest way to try it. The checks run where you work, inside the sh
 1. Install the worker and give it about two thirds of the machine, so that the rest stays free for
    you. With 16 cores and 32 GB: `scripts/install-worker.sh local --cpus 10 --memory 20G`
 2. Say where it is, in `~/.config/heavylane/config.toml`: `worker = "local"`
+3. Let the checks find the tools your shell finds:
+   `echo "PATH=$PATH" >> ~/.config/heavylane/worker.env && systemctl --user restart heavylane`
 
 ### On a spare machine
 
@@ -63,6 +65,7 @@ The checks leave the machine you work on alone, and get all of the other one.
 
 ### Either way
 
+- **See that it answers.** `heavylane list` prints the head of an empty table.
 - **Describe the project's checks** in its `.heavylane.toml`. The [guide](docs/guide.md) shows how,
   and `heavylane guide` prints it.
 - **Give the checks their environment.** They get the worker's, without what your shell's profile
@@ -76,10 +79,14 @@ The checks leave the machine you work on alone, and get all of the other one.
 
 Containers a check starts live outside its limits, so leave room for them as well.
 
+The installer makes a systemd service of your user and turns on lingering, which keeps it running when
+you are logged out. To remove it: `systemctl --user disable --now heavylane`, then delete
+`~/.local/share/heavylane`, `~/.config/heavylane` and `~/.local/bin/heavylane` on the worker.
+
 ## When the worker is away
 
 `heavylane run` exits with 75 when the worker can't be reached or doesn't take the command, so a
-script can go on without it:
+script can go on without it. On Linux:
 
 ```bash
 code=0

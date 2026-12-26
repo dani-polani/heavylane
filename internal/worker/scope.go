@@ -16,7 +16,8 @@ import (
 // script runs the project's prepare step, then the command. The prepare step is a shell of its own,
 // so its first failing line ends it. The command comes in the environment: systemd-run expands
 // variables in its arguments, in some versions only.
-const script = `bash -euo pipefail -c "$HEAVYLANE_PREPARE" || { status=$?; echo "heavylane: the prepare step failed" >&2; exit $status; }
+const script = `: >"$HEAVYLANE_STARTED"; unset HEAVYLANE_STARTED
+bash -euo pipefail -c "$HEAVYLANE_PREPARE" || { status=$?; echo "heavylane: the prepare step failed" >&2; exit $status; }
 eval "unset HEAVYLANE_PREPARE HEAVYLANE_COMMAND; $HEAVYLANE_COMMAND"`
 
 // commandLine writes the command as the shell reads it: go to the folder, become the program.
@@ -42,7 +43,9 @@ func newScope(worker string, run int) *scope {
 	return &scope{unit: fmt.Sprintf("%s-run-%d.scope", worker, run)}
 }
 
-func (scope *scope) command(folder string, lane int, job proto.Job, log *os.File) *exec.Cmd {
+// command prepares the run. It makes the file named started before anything else, so a run without one
+// never got its scope.
+func (scope *scope) command(folder string, lane int, job proto.Job, started string, log *os.File) *exec.Cmd {
 	args := []string{
 		"--user", "--scope", "--quiet", "--unit=" + scope.unit,
 		"-p", "MemoryMax=" + strconv.FormatInt(job.Memory, 10), "-p", "MemorySwapMax=0",
@@ -57,6 +60,10 @@ func (scope *scope) command(folder string, lane int, job proto.Job, log *os.File
 	command := exec.Command("systemd-run", args...)
 	command.Dir = folder
 	command.Env = os.Environ()
+	if program, err := os.Executable(); err == nil {
+		// A check may call heavylane, and services often don't have its folder on their path.
+		command.Env = append(command.Env, "PATH="+os.Getenv("PATH")+":"+filepath.Dir(program))
+	}
 	for name, value := range job.Env {
 		command.Env = append(command.Env, name+"="+expand(value, lane, job))
 	}
@@ -67,6 +74,7 @@ func (scope *scope) command(folder string, lane int, job proto.Job, log *os.File
 		proto.InsideVariable+"=1",
 		"HEAVYLANE_PREPARE="+expand(job.Prepare, lane, job),
 		"HEAVYLANE_COMMAND="+commandLine(job),
+		"HEAVYLANE_STARTED="+started,
 		"HEAVYLANE_LANE="+expand("{lane}", lane, job),
 		"HEAVYLANE_PORT="+expand("{port}", lane, job),
 		"HEAVYLANE_CPUS="+expand("{cpus}", lane, job),

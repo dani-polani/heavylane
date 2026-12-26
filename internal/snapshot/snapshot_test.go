@@ -1,10 +1,13 @@
 package snapshot
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dani-polani/heavylane/internal/proto"
 )
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -65,11 +68,46 @@ func TestSendsTheFilesAndNothingElse(t *testing.T) {
 	if now := run(t, library, "rev-parse", "main"); now != published {
 		t.Error("the submodule's unfinished commit went to its remote")
 	}
-	if refs := run(t, worker, "for-each-ref", "--format=%(refname)"); refs != taken.Ref {
+	if refs := run(t, worker, "for-each-ref", "--format=%(refname)"); refs != taken.Ref+"\n"+proto.TreeRef(taken.Ref) {
 		t.Errorf("the worker got %s", refs)
 	}
 	if count := run(t, worker, "rev-list", "--count", taken.Ref); count != "1" {
 		t.Errorf("%s commits went, want the snapshot alone", count)
+	}
+}
+
+func TestSendsAgainOnlyWhatChanged(t *testing.T) {
+	folder := t.TempDir()
+	root, worker := filepath.Join(folder, "shop"), filepath.Join(folder, "worker.git")
+	run(t, folder, "init", "--quiet", "--bare", worker)
+	// Each push stays in a pack of its own.
+	run(t, worker, "config", "receive.unpackLimit", "1")
+	run(t, worker, "config", "receive.autoGC", "false")
+	run(t, folder, "init", "--quiet", root)
+	big := make([]byte, 1<<20)
+	_, _ = rand.Read(big)
+	write(t, root, "big", string(big))
+	for _, content := range []string{"one", "two", "three"} {
+		write(t, root, "small", content)
+		taken, err := Take(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := taken.Push(worker, "ssh"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packs, _ := filepath.Glob(filepath.Join(worker, "objects", "pack", "*.pack"))
+	var size int64
+	for _, pack := range packs {
+		info, err := os.Stat(pack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size += info.Size()
+	}
+	if len(packs) != 3 || size > 1<<20+1<<16 {
+		t.Errorf("three pushes of a megabyte came as %d packs of %d bytes together", len(packs), size)
 	}
 }
 

@@ -23,8 +23,11 @@ func fetchArtifacts(settings config.Client, run proto.Run, artifacts []string, f
 	if err != nil {
 		return err
 	}
-	defer os.Remove(archive.Name())
 	defer archive.Close()
+	// The open file lives on without its name, and nothing stays behind however this ends.
+	if err := os.Remove(archive.Name()); err != nil {
+		return err
+	}
 	if err := download(settings, run.ID, archive); err != nil {
 		return err
 	}

@@ -91,6 +91,7 @@ func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
 	// files of a container. The lane starts anew without them.
 	log.Printf("%s, lane %d starts anew: %v", project, lane, err)
 	aside := filepath.Join(worker.root, "trash", fmt.Sprintf("%s-%d-%d", project, lane, time.Now().UnixNano()))
+	_ = os.Chmod(folder, 0o700) // A folder nobody may write to can't be moved.
 	if err := os.Rename(folder, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
@@ -149,11 +150,12 @@ func (worker *Worker) ensureCheckout(folder string, job proto.Job) error {
 	}
 	repository := worker.repository(job.Project, proto.Format(job.Commit))
 	// Forced twice, it also replaces a lane that is gone and was locked.
-	return git(repository, "worktree", "add", "--quiet", "--force", "--force", "--detach", folder, job.Commit)
+	return git("", "--git-dir="+repository, "worktree", "add", "--quiet", "--force", "--force", "--detach", folder, job.Commit)
 }
 
 // git runs without the project's hooks: a prepare step may have installed some, and here they would
-// work outside every limit.
+// work outside every limit. A bare repository is named with --git-dir, since a user's settings can
+// forbid git to find one by itself.
 func git(dir string, args ...string) error {
 	command := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
 	command.Dir = dir

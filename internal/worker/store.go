@@ -111,7 +111,11 @@ func (worker *Worker) forget(now time.Time) error {
 
 // discard lets git drop the code pushed for a job.
 func (worker *Worker) discard(job proto.Job) error {
-	return git(worker.repository(job.Project, proto.Format(job.Commit)), "update-ref", "-d", job.Ref)
+	return drop(worker.repository(job.Project, proto.Format(job.Commit)), job.Ref)
+}
+
+func drop(repository, ref string) error {
+	return errors.Join(git("", "--git-dir="+repository, "update-ref", "-d", ref), git("", "--git-dir="+repository, "update-ref", "-d", proto.TreeRef(ref)))
 }
 
 // prune drops code no run came for: its client went away between the push and the request.
@@ -127,14 +131,15 @@ func (worker *Worker) prune(now time.Time) error {
 		return err
 	}
 	for _, repository := range repositories {
-		listing := exec.Command("git", "for-each-ref", "--format=%(refname) %(committerdate:unix)", "refs/heavylane/")
-		listing.Dir = repository
-		refs, err := listing.Output()
+		refs, err := exec.Command("git", "--git-dir="+repository, "for-each-ref", "--format=%(refname) %(committerdate:unix)", "refs/heavylane/").Output()
 		if err != nil {
 			return err
 		}
 		for line := range strings.Lines(string(refs)) {
 			ref, date, _ := strings.Cut(strings.TrimSpace(line), " ")
+			if proto.IsTreeRef(ref) {
+				continue // It goes with its commit, and has no date.
+			}
 			seconds, err := strconv.ParseInt(date, 10, 64)
 			if err != nil {
 				return err
@@ -142,7 +147,7 @@ func (worker *Worker) prune(now time.Time) error {
 			if claimed[ref] || now.Sub(time.Unix(seconds, 0)) <= unclaimed {
 				continue
 			}
-			if err := git(repository, "update-ref", "-d", ref); err != nil {
+			if err := drop(repository, ref); err != nil {
 				return err
 			}
 		}
