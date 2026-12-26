@@ -124,8 +124,12 @@ A run whose worker is lost midway also ends this way, after three minutes of try
   with a command line tool beside it. It runs commands one after another on one machine, and in parallel
   where you allow it.
 
-Heavylane sets a hard limit on what each run may take, gives every run a checkout and ports of its own,
-and remembers which files have passed.
+Heavylane was made for browser test suites on a spare Linux machine. Such a suite needs free ports and
+cores it can count on, and its traces after a failure. So every run has a checkout and ports of its own
+and hard limits on cores and memory, and a failed run sends its traces back.
+
+On a single laptop, above all a Mac, Robosled is the better choice. It needs no settings, and it goes by
+the memory that is free at the moment, with your own work counted in.
 
 ## Development
 
