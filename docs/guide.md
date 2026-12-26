@@ -101,13 +101,23 @@ leaves alone what only mentions a check, such as a commit message. Scripts the a
 looked into. In a project without `.heavylane.toml`, or without a worker, it does nothing.
 
 Claude Code reads hooks from `~/.claude/settings.json`, Codex from `~/.codex/hooks.json`. Both take the
-same entry. Codex runs it once you have trusted it in `/hooks`.
+same entry. Codex runs it once you have trusted it in `/hooks`, where `statusMessage` is its name.
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "heavylane hook", "timeout": 10 }] }
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "heavylane hook",
+            "timeout": 10,
+            "statusMessage": "Heavylane: keeping checks in the queue"
+          }
+        ]
+      }
     ]
   }
 }
