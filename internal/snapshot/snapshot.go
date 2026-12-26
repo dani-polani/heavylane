@@ -40,30 +40,38 @@ func Take(dir string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	branch, err := git(root, nil, "rev-parse", "--abbrev-ref", "HEAD")
+	branch, err := git(root, nil, "branch", "--show-current")
 	if err != nil {
 		return Snapshot{}, err
+	}
+	if branch == "" {
+		branch = "(no branch)"
 	}
 
-	index, err := copyIndex(root)
+	private, err := os.MkdirTemp("", "heavylane-index-")
 	if err != nil {
 		return Snapshot{}, err
 	}
-	defer os.Remove(index)
+	defer os.RemoveAll(private)
+	index := filepath.Join(private, "index")
+	if err := copyIndex(root, index); err != nil {
+		return Snapshot{}, err
+	}
 	env := []string{"GIT_INDEX_FILE=" + index}
-	if _, err := git(root, env, "add", "--all"); err != nil {
+	if _, err := git(root, env, "add", "--all", "--sparse"); err != nil {
 		return Snapshot{}, err
 	}
 	tree, err := git(root, env, "write-tree")
 	if err != nil {
 		return Snapshot{}, err
 	}
-	// The identity is made up: the commit is never part of the project's history.
+	// The identity is made up: the commit is never part of the project's history. It has no parent, so
+	// the history stays here, and a shallow clone or one without a commit yet will do.
 	identity := []string{
 		"GIT_AUTHOR_NAME=heavylane", "GIT_AUTHOR_EMAIL=heavylane@localhost",
 		"GIT_COMMITTER_NAME=heavylane", "GIT_COMMITTER_EMAIL=heavylane@localhost",
 	}
-	commit, err := git(root, identity, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", "HEAD", "-m", "Files sent to the worker")
+	commit, err := git(root, identity, "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "Files sent to the worker")
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -76,46 +84,47 @@ func (snapshot Snapshot) Holds(path string) (bool, error) {
 	return files != "", err
 }
 
-// Push sends the snapshot to a repository on the worker.
-func (snapshot Snapshot) Push(remote string) error {
-	_, err := git(snapshot.Root, nil, "push", "--quiet", "--no-verify", remote, snapshot.Commit+":"+snapshot.Ref)
+// Push sends the snapshot, and nothing else, to a repository on the worker, over the given ssh command.
+// The author's settings for pushing are for other places: they could send tags or the commits of
+// submodules along, sign the push, or take another key.
+func (snapshot Snapshot) Push(remote, ssh string) error {
+	_, err := git(snapshot.Root, []string{"GIT_SSH_COMMAND=" + ssh}, "push", "--quiet", "--no-verify",
+		"--recurse-submodules=no", "--no-follow-tags", "--no-signed", remote, snapshot.Commit+":"+snapshot.Ref)
 	return err
 }
 
 // copyIndex starts from the author's index, so git rehashes only the files that changed since.
-func copyIndex(root string) (string, error) {
+func copyIndex(root, to string) error {
 	path, err := git(root, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
-		return "", err
+		return err
 	}
-	copied, err := os.CreateTemp("", "heavylane-index-")
-	if err != nil {
-		return "", err
-	}
-	defer copied.Close()
 	index, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		// A repository nothing was ever added to. Git takes a missing index for an empty one, and
-		// an empty file for a broken one.
-		return copied.Name(), os.Remove(copied.Name())
+		return nil // Nothing was ever added here, and git takes a missing index for an empty one.
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer index.Close()
+	copied, err := os.Create(to)
+	if err != nil {
+		return err
+	}
+	defer copied.Close()
 	if _, err := io.Copy(copied, index); err != nil {
-		return "", err
+		return err
 	}
 	// Git rereads files changed after the index was written. A newer copy would hide such a change.
 	written, err := index.Stat()
 	if err != nil {
-		return "", err
+		return err
 	}
-	return copied.Name(), os.Chtimes(copied.Name(), written.ModTime(), written.ModTime())
+	return os.Chtimes(to, written.ModTime(), written.ModTime())
 }
 
 func git(dir string, env []string, args ...string) (string, error) {
-	command := exec.Command("git", args...)
+	command := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
 	command.Dir = dir
 	command.Env = append(os.Environ(), env...)
 	var complaint bytes.Buffer

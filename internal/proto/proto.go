@@ -45,9 +45,11 @@ type Request struct {
 	Format string `json:"format,omitempty"`
 	Job    *Job   `json:"job,omitempty"`
 	// Again, sent with OpSubmit, asks for a run of its own whatever is known.
-	Again  bool  `json:"again,omitempty"`
-	Run    int   `json:"run,omitempty"`
-	Offset int64 `json:"offset,omitempty"`
+	Again bool `json:"again,omitempty"`
+	// Priority, sent with OpAttach, raises a run that still waits with a lower one.
+	Priority Priority `json:"priority,omitempty"`
+	Run      int      `json:"run,omitempty"`
+	Offset   int64    `json:"offset,omitempty"`
 }
 
 // Job is one command to run on one state of a project's code, with what it may use.

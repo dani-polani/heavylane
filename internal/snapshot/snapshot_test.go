@@ -29,6 +29,50 @@ func write(t *testing.T, root, name, content string) {
 	}
 }
 
+func TestSendsTheFilesAndNothingElse(t *testing.T) {
+	folder := t.TempDir()
+	root, library, worker := filepath.Join(folder, "shop"), filepath.Join(folder, "library.git"), filepath.Join(folder, "worker.git")
+	run(t, folder, "init", "--quiet", "--bare", "-b", "main", library)
+	run(t, folder, "init", "--quiet", "--bare", worker)
+	run(t, folder, "clone", "--quiet", library, filepath.Join(folder, "copy"))
+	write(t, folder, "copy/lib", "published")
+	run(t, filepath.Join(folder, "copy"), "add", ".")
+	run(t, filepath.Join(folder, "copy"), "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "first")
+	run(t, filepath.Join(folder, "copy"), "push", "--quiet", "origin", "HEAD:main")
+	published := run(t, library, "rev-parse", "main")
+
+	run(t, folder, "init", "--quiet", "-b", "main", root)
+	if _, err := Take(root); err != nil {
+		t.Errorf("a repository without a commit: %v", err)
+	}
+	run(t, root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "-b", "main", library, "lib")
+	write(t, root, "lib/lib", "private work in progress")
+	run(t, filepath.Join(root, "lib"), "-c", "commit.gpgSign=false", "commit", "--quiet", "-am", "unfinished")
+	run(t, root, "add", ".")
+	run(t, root, "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "first")
+	run(t, root, "-c", "tag.gpgSign=false", "tag", "-a", "-m", "mine", "v1")
+	for setting, value := range map[string]string{"submodule.recurse": "true", "push.followTags": "true", "push.gpgSign": "true"} {
+		run(t, root, "config", setting, value)
+	}
+
+	taken, err := Take(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := taken.Push(worker, "ssh"); err != nil {
+		t.Fatal(err)
+	}
+	if now := run(t, library, "rev-parse", "main"); now != published {
+		t.Error("the submodule's unfinished commit went to its remote")
+	}
+	if refs := run(t, worker, "for-each-ref", "--format=%(refname)"); refs != taken.Ref {
+		t.Errorf("the worker got %s", refs)
+	}
+	if count := run(t, worker, "rev-list", "--count", taken.Ref); count != "1" {
+		t.Errorf("%s commits went, want the snapshot alone", count)
+	}
+}
+
 func TestTakesTheFilesAsTheyAreAndLeavesTheRepositoryAlone(t *testing.T) {
 	root := t.TempDir()
 	run(t, root, "init", "--quiet", "-b", "main")

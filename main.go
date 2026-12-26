@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,7 @@ Where you work:
   heavylane log <run>     show a run's output, following it if it still runs
   heavylane cancel <run>  stop a run
   heavylane guide         how to use it, for people and coding agents
+  heavylane version       which build this is
 Through a script: HEAVYLANE_PRIORITY=high, HEAVYLANE_AGAIN=1.
 
 On the worker, which may be the same machine:
@@ -75,6 +77,9 @@ func dispatch(command string, args []string) (int, error) {
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 		return 0, nil
+	case "version":
+		fmt.Println(version())
+		return 0, nil
 	case "worker":
 		return 1, serve(args)
 	case "connect":
@@ -113,6 +118,15 @@ func dispatch(command string, args []string) (int, error) {
 	}
 	fmt.Fprint(os.Stderr, usage)
 	return 2, fmt.Errorf("unknown command %q", command)
+}
+
+// version names the release, or the commit of a build from a clone.
+func version() string {
+	build, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	return fmt.Sprintf("heavylane %s, protocol %d", build.Main.Version, proto.Version)
 }
 
 func runOptions(args []string) (client.Options, error) {
@@ -162,10 +176,14 @@ func serve(args []string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	folder, err := filepath.Abs(*root)
+	if err != nil {
+		return err
+	}
 	worker, err := worker.New(worker.Settings{
 		// Two workers of one user must not stop each other's runs, so each names them its own way.
 		Name: strings.TrimSuffix(filepath.Base(path), ".sock"),
-		Root: *root, Capacity: queue.Capacity{CPUs: *cpus, Memory: int64(memory)}, Keep: *keep,
+		Root: folder, Capacity: queue.Capacity{CPUs: *cpus, Memory: int64(memory)}, Keep: *keep,
 	})
 	if err != nil {
 		return err

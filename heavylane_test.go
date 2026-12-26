@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -63,8 +64,12 @@ fi
 exec bash -c "$*"
 `
 
+// benches counts them, so that each has a socket and scopes of its own.
+var benches atomic.Int32
+
 type bench struct {
 	t          *testing.T
+	name       string
 	repository string
 	env        []string
 	program    string
@@ -84,8 +89,10 @@ func newBenchHashing(t *testing.T, format string) *bench {
 	if exec.Command("systemctl", "--user", "show-environment").Run() != nil {
 		t.Skip("needs a systemd user session")
 	}
+	t.Parallel()
 	folder := t.TempDir()
-	bench := &bench{t: t, repository: filepath.Join(folder, "shop"), home: filepath.Join(folder, "home"), program: filepath.Join(folder, "heavylane"), capacity: []string{"--cpus", "2", "--memory", "1G"}}
+	name := fmt.Sprintf("heavylane-test-%d-%d", os.Getpid(), benches.Add(1))
+	bench := &bench{t: t, name: name, repository: filepath.Join(folder, "shop"), home: filepath.Join(folder, "home"), program: filepath.Join(folder, "heavylane"), capacity: []string{"--cpus", "2", "--memory", "1G"}}
 	bench.command("", "go", "build", "-o", bench.program, ".")
 	bin := filepath.Join(folder, "bin")
 	bench.write(filepath.Join(bin, "ssh"), fakeSSH, 0o755)
@@ -94,7 +101,7 @@ func newBenchHashing(t *testing.T, format string) *bench {
 		t.Fatal(err)
 	}
 	// The path of a socket holds about a hundred characters, fewer than a test's folder may take.
-	socket := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("heavylane-test-%d.sock", os.Getpid()))
+	socket := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), name+".sock")
 	bench.env = append(os.Environ(),
 		"PATH="+bin+":"+os.Getenv("PATH"), "WORKER_HOME="+bench.home, "XDG_CONFIG_HOME="+filepath.Join(folder, "config"),
 		"HEAVYLANE_SOCKET="+socket, "HEAVYLANE=", "HEAVYLANE_WORKER=worker", "HEAVYLANE_AGAIN=", "HEAVYLANE_PRIORITY=",
@@ -155,7 +162,7 @@ func (bench *bench) stopWorker() {
 }
 
 func (bench *bench) sweep() {
-	_ = exec.Command("systemctl", "--user", "stop", fmt.Sprintf("heavylane-test-%d-run-*.scope", os.Getpid())).Run()
+	_ = exec.Command("systemctl", "--user", "stop", bench.name+"-run-*.scope").Run()
 }
 
 // refs lists the code the worker keeps for its runs.
@@ -172,12 +179,12 @@ func (bench *bench) refs() []string {
 
 func (bench *bench) until(what string, true func() bool) {
 	bench.t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if true() {
 			return
 		}
 	}
-	bench.t.Fatalf("waited 20 s and still not: %s", what)
+	bench.t.Fatalf("waited 40 s and still not: %s", what)
 }
 
 // output is written by one goroutine and read by another.
@@ -332,6 +339,9 @@ func TestAFailedRunHarmsNothingHere(t *testing.T) {
 func TestTheCommandArrivesWordForWord(t *testing.T) {
 	bench := newBench(t)
 	words := []string{"$HOME", "${HOME}", "$$", "$UNSET", "a  b", "it's", `"q"`, `back\slash`, "*", "", "new\nline", "-x", "%h"}
+	if err := exec.Command("git", "-C", bench.repository, "config", "core.sshCommand", "false").Run(); err != nil {
+		t.Fatal(err)
+	}
 	run := bench.start("", append([]string{"bash", "-c", `printf '<%s>' "$@"`, "bash"}, words...)...)
 	run.wait(t, 0)
 	run.expect(t, "prepared\n<"+strings.Join(words, "><")+">")
@@ -444,7 +454,7 @@ func TestAWorkerStartsOverWhateverItFinds(t *testing.T) {
 	bench.write(filepath.Join(bench.home, "state", "runs", "3", "run.json"), "", 0o600)
 	bench.capacity = []string{"--cpus", "1", "--memory", "1G"}
 	bench.startWorker()
-	run.wait(t, 1)
+	run.wait(t, 75)
 	run.expect(t, run.out.String(), "wants 2 cores and 64M, more than the worker's 1 and 1G")
 
 	tooBig := bench.start("", "bash", "-c", "echo hi")
@@ -456,6 +466,47 @@ func TestAWorkerStartsOverWhateverItFinds(t *testing.T) {
 	if refs := bench.refs(); len(refs) != 2 {
 		t.Errorf("code kept for two runs: %v", refs)
 	}
+}
+
+func TestALaneOutlivesWhatARunDoesToIt(t *testing.T) {
+	bench := newBench(t)
+	hooked := filepath.Join(bench.home, "hooked")
+	spoil := `mkdir -p node_modules/deep; touch node_modules/deep/file; chmod -R a-w node_modules
+touch "$(git rev-parse --git-dir)/index.lock"
+hooks=$(git rev-parse --git-common-dir)/hooks; mkdir -p "$hooks"
+printf '#!/bin/sh\ntouch %s\n' ` + hooked + ` >"$hooks/post-checkout"; chmod +x "$hooks/post-checkout"`
+	bench.start("", "bash", "-c", spoil).wait(t, 0)
+	bench.write(filepath.Join(bench.repository, "word"), "hello", 0o600)
+	next := bench.start("", "bash", "-c", "cat word; ls -d node_modules 2>/dev/null; true")
+	next.wait(t, 0)
+	next.expect(t, "prepared\nhello", "run 2 passed")
+	if _, err := os.Stat(hooked); err == nil {
+		t.Error("a hook of the project ran in the worker's own git")
+	}
+	trash := filepath.Join(bench.home, "state", "trash")
+	bench.until("the old lane is deleted", func() bool { left, err := os.ReadDir(trash); return err == nil && len(left) == 0 })
+}
+
+// deaf starts a process that has to be killed, and waits until it is one.
+const deaf = "setsid bash -c 'trap \"\" TERM; echo deaf; while :; do sleep 0.2; done' & sleep 1; "
+
+func TestAProcessSlowToEndSaysNothingAboutTheCommand(t *testing.T) {
+	bench := newBench(t)
+	run := bench.start("", "bash", "-c", deaf+"exit 3")
+	run.wait(t, 3)
+	run.expect(t, "prepared\ndeaf\n", "run 1 failed", "exit code 3")
+}
+
+func TestStartsOverARunThatIsSlowToEnd(t *testing.T) {
+	bench := newBench(t)
+	gate := filepath.Join(bench.home, "gate")
+	run := bench.start("", "bash", "-c", fmt.Sprintf("[ -e %s ] && exit 0; %s sleep 50", gate, deaf))
+	bench.until("the run works", func() bool { return strings.Contains(run.out.String(), "deaf\n") })
+	bench.stopWorker()
+	bench.write(gate, "", 0o600)
+	bench.startWorker()
+	run.wait(t, 0)
+	run.expect(t, "prepared\ndeaf\nheavylane: the worker restarted, starting over\nprepared\n", "run 1 passed")
 }
 
 func TestWorksOnThisMachineWithoutSSH(t *testing.T) {

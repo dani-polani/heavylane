@@ -1,13 +1,17 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dani-polani/heavylane/internal/proto"
 )
@@ -28,12 +32,16 @@ func freeLane(taken map[int]bool) int {
 	return lane
 }
 
-var placeholder = regexp.MustCompile(`\{(lane|port|cpus)(?:\+(\d+))?\}`)
+var placeholder = regexp.MustCompile(`\$?\{(lane|port|cpus)(?:\+(\d+))?\}`)
 
-// expand fills {lane}, {port}, {cpus} and sums such as {port+90} in a setting.
+// expand fills {lane}, {port}, {cpus} and sums such as {port+90} in a setting. After a dollar sign they
+// are the shell's.
 func expand(text string, lane int, job proto.Job) string {
 	values := map[string]int{"lane": lane, "port": firstPort + lane*portsPerLane, "cpus": job.CPUs}
 	return placeholder.ReplaceAllStringFunc(text, func(match string) string {
+		if match[0] == '$' {
+			return match
+		}
 		parts := placeholder.FindStringSubmatch(match)
 		add, _ := strconv.Atoi(parts[2]) // Digits or nothing, by the expression.
 		return strconv.Itoa(values[parts[1]] + add)
@@ -60,33 +68,77 @@ func (worker *Worker) ensureRepository(project, format string) (string, error) {
 	if _, err := os.Stat(repository); err == nil {
 		return repository, nil
 	}
-	return repository, git("", "init", "--quiet", "--bare", "--object-format="+format, repository)
+	// Made beside its place, so one half made on a full disk is never taken for a repository.
+	begun := repository + ".new"
+	if err := os.RemoveAll(begun); err != nil {
+		return "", err
+	}
+	if err := git("", "init", "--quiet", "--bare", "--object-format="+format, begun); err != nil {
+		return "", err
+	}
+	return repository, os.Rename(begun, repository)
 }
 
-// checkout puts the job's files into the lane's folder of the project. What git ignores stays
-// there from earlier runs, apart from the artifacts, which would pass for this run's.
+// checkout puts the job's files into the lane's folder of the project and returns the folder.
 func (worker *Worker) checkout(job proto.Job, lane int) (string, error) {
-	folder := filepath.Join(worker.root, "lanes", home(job.Project, proto.Format(job.Commit)), strconv.Itoa(lane))
-	if err := worker.ensureCheckout(folder, job); err != nil {
+	project := home(job.Project, proto.Format(job.Commit))
+	folder := filepath.Join(worker.root, "lanes", project, strconv.Itoa(lane))
+	err := worker.refresh(folder, job)
+	if err == nil {
+		return folder, nil
+	}
+	// An earlier run can leave what git can't get past: its own lock, a folder nobody may write to, the
+	// files of a container. The lane starts anew without them.
+	log.Printf("%s, lane %d starts anew: %v", project, lane, err)
+	aside := filepath.Join(worker.root, "trash", fmt.Sprintf("%s-%d-%d", project, lane, time.Now().UnixNano()))
+	if err := os.Rename(folder, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
+	}
+	go worker.emptyTrash()
+	return folder, worker.refresh(folder, job)
+}
+
+// refresh makes the lane's folder hold the job's files. What git ignores stays there from earlier
+// runs, apart from the artifacts, which would pass for this run's.
+func (worker *Worker) refresh(folder string, job proto.Job) error {
+	if err := worker.ensureCheckout(folder, job); err != nil {
+		return err
 	}
 	if err := git(folder, "checkout", "--quiet", "--force", "--detach", job.Commit); err != nil {
-		return "", err
+		return err
 	}
 	if err := git(folder, "clean", "-ffd", "--quiet"); err != nil {
-		return "", err
+		return err
 	}
 	root, err := os.OpenRoot(folder)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer root.Close()
 	for _, artifact := range job.Artifacts {
 		if err := root.RemoveAll(artifact); err != nil {
-			return "", err
+			return err
 		}
 	}
-	return folder, nil
+	return nil
+}
+
+// emptyTrash deletes the folders put aside, as far as this user may.
+func (worker *Worker) emptyTrash() {
+	trash := filepath.Join(worker.root, "trash")
+	_ = filepath.WalkDir(trash, func(path string, entry fs.DirEntry, _ error) error {
+		if entry != nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	entries, err := os.ReadDir(trash)
+	for _, entry := range entries {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(trash, entry.Name())))
+	}
+	if err != nil {
+		log.Printf("left in %s: %v", trash, err)
+	}
 }
 
 func (worker *Worker) ensureCheckout(folder string, job proto.Job) error {
@@ -99,8 +151,10 @@ func (worker *Worker) ensureCheckout(folder string, job proto.Job) error {
 	return git(repository, "worktree", "add", "--quiet", "--force", "--detach", folder, job.Commit)
 }
 
+// git runs without the project's hooks: a prepare step may have installed some, and here they would
+// work outside every limit.
 func git(dir string, args ...string) error {
-	command := exec.Command("git", args...)
+	command := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
 	command.Dir = dir
 	output, err := command.CombinedOutput()
 	if err != nil {

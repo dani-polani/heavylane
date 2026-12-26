@@ -37,8 +37,9 @@ is made for your own machines and your own code.
 
 ## Set up
 
-The worker needs Linux with systemd and cgroup v2, on x86-64 or arm64, `git`, `bash` and what your
-checks call. The client needs a Unix system and `git`. To build both you need Go 1.25 or later.
+The worker needs Linux on x86-64 or arm64 with systemd 253 or later (Ubuntu 24.04 and Debian 13 have
+it, Ubuntu 22.04 and Debian 12 don't), cgroup v2, `git`, `bash` and what your checks call. The client
+runs on Linux and macOS and needs `git` 2.34 or later. To build both you need Go 1.25 or later.
 
 First build the client, in a clone of this repository: `go install .` puts `heavylane` into
 `$(go env GOPATH)/bin`, which has to be on your `PATH`.
@@ -60,16 +61,14 @@ The checks leave the machine you work on alone, and get all of the other one.
    some memory for the system.
 3. Say where it is, in `~/.config/heavylane/config.toml`: `worker = "user@host"`
 
-On macOS the client's settings are in `~/Library/Application Support/heavylane/config.toml`.
-
 ### Either way
 
 - **Describe the project's checks** in its `.heavylane.toml`. The [guide](docs/guide.md) shows how,
   and `heavylane guide` prints it.
 - **Give the checks their environment.** They get the worker's, without what your shell's profile
-  sets. If a run can't find `node` or `pnpm`, put the full `PATH` into `~/.config/heavylane/worker.env`
-  on the worker, along with other variables every run needs, a `NAME=value` a line. Then restart it:
-  `systemctl --user restart heavylane`.
+  sets. If a run can't find `node` or `pnpm`, put a line `PATH=...` with the whole path into
+  `~/.config/heavylane/worker.env` on the worker (it can't refer to `$PATH`), along with other
+  variables every run needs. Then restart it: `systemctl --user restart heavylane`.
 - **Tell your coding agents.** Link [skills/heavylane](skills/heavylane/SKILL.md) into their skills
   folder, and name the command that runs a check in the project's instructions.
 - **Update** with the command that installed the worker, and `go install .` for the client. The runs
@@ -97,8 +96,10 @@ A run whose worker is lost midway also ends this way, after three minutes of try
   worker for it, but nothing spreads the runs over several.
 - Projects are git repositories. Submodules and Git LFS are not sent.
 - Containers a check starts are outside its limits and are not stopped with it.
-- "The same files" means what git sees. A check that depends on the date, the network or the project's
-  history can give another answer: use `--again`. A restarted worker forgets its answers, because its
+- A run gets the files without the project's history, branches and uncommitted state. A check that asks
+  git what changed, such as `vitest --changed`, belongs on your own machine.
+- "The same files" means what git sees. A check that depends on the date or the network can give another
+  answer: use `--again`. A restarted worker forgets its answers, because its
   environment may have changed. After installing something on the worker, restart it.
 
 ## Development

@@ -79,6 +79,9 @@ func (client *client) answer() error {
 	}
 	switch request.Op {
 	case proto.OpAttach:
+		worker.mutex.Lock()
+		worker.raise(run, request.Priority)
+		worker.mutex.Unlock()
 		return client.follow(run, request.Offset, true)
 	case proto.OpWatch:
 		return client.follow(run, request.Offset, false)
@@ -101,16 +104,12 @@ func (client *client) refuse(reason error) error {
 // works for those who follow it with counted set.
 func (client *client) follow(run *tracked, offset int64, counted bool) error {
 	worker := client.worker
+	cancelled := false
 	if counted {
 		worker.mutex.Lock()
 		run.followers++
 		worker.mutex.Unlock()
-		defer func() {
-			worker.mutex.Lock()
-			run.followers--
-			run.left = time.Now()
-			worker.mutex.Unlock()
-		}()
+		defer func() { worker.leave(run, cancelled) }()
 	}
 	gone := make(chan bool, 1)
 	go func() {
@@ -152,10 +151,7 @@ func (client *client) follow(run *tracked, offset int64, counted bool) error {
 		}
 
 		select {
-		case cancelled := <-gone:
-			if cancelled {
-				worker.release(run)
-			}
+		case cancelled = <-gone:
 			return nil
 		case <-changed:
 		case <-time.After(250 * time.Millisecond):
@@ -163,11 +159,13 @@ func (client *client) follow(run *tracked, offset int64, counted bool) error {
 	}
 }
 
-// release cancels a run for a follower who no longer wants it, unless others still do.
-func (worker *Worker) release(run *tracked) {
+// leave counts a follower out. One who no longer wants the run cancels it, unless others still do.
+func (worker *Worker) leave(run *tracked, cancelled bool) {
 	worker.mutex.Lock()
 	defer worker.mutex.Unlock()
-	if run.followers <= 1 {
+	run.followers--
+	run.left = time.Now()
+	if cancelled && run.followers == 0 {
 		worker.cancel(run)
 	}
 }

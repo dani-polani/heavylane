@@ -133,9 +133,9 @@ func prepare(settings config.Client, taken snapshot.Snapshot, job proto.Job, aga
 		} else {
 			terminal.note("the same check of this code is already on the worker, joining run %d", known.ID)
 		}
-		return known.ID, proto.Request{Op: proto.OpAttach, Run: known.ID}, nil
+		return known.ID, proto.Request{Op: proto.OpAttach, Run: known.ID, Priority: job.Priority}, nil
 	}
-	if err := taken.Push(remote(settings, opened.Repo)); err != nil {
+	if err := taken.Push(remote(settings, opened.Repo), strings.Join(sshCommand, " ")); err != nil {
 		return 0, proto.Request{}, err
 	}
 	return 0, proto.Request{Op: proto.OpSubmit, Job: &job, Again: again}, nil
@@ -157,18 +157,23 @@ type follower struct {
 	run     int
 	offset  int64
 	counted bool
+	// heard is set by whatever the worker says.
+	heard bool
 }
 
 func (follower *follower) follow(request proto.Request) (int, error) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(stop)
+	// Caught, a closed output is an error of the write and not the end of this program.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 
 	var broken time.Time
 	for {
-		before := follower.offset
+		follower.heard = false
 		finished, err := follower.listen(request, stop)
 		if finished != nil {
+			signal.Stop(stop)
 			return follower.conclude(*finished)
 		}
 		if errors.Is(err, errStopped) {
@@ -177,7 +182,7 @@ func (follower *follower) follow(request proto.Request) (int, error) {
 		if unreachable := (lost{}); !errors.As(err, &unreachable) || follower.run == 0 && follower.job == nil {
 			return 1, err
 		}
-		if broken.IsZero() || follower.offset > before {
+		if broken.IsZero() || follower.heard {
 			broken = time.Now()
 			follower.terminal.note("%v; getting back to the run", err)
 		}
@@ -233,10 +238,14 @@ func (follower *follower) listen(request proto.Request, stop <-chan os.Signal) (
 			if follower.counted {
 				_ = connection.out.Encode(proto.Request{Op: proto.OpCancel})
 				connection.in.Close()
-				// The worker closes the connection once it has read the request.
-				for arrived := range arrivals {
-					if arrived.err != nil {
-						break
+				// The worker closes the connection once it has read the request. A second signal doesn't
+				// wait for that.
+				for waiting := true; waiting; {
+					select {
+					case arrived := <-arrivals:
+						waiting = arrived.err == nil
+					case <-stop:
+						waiting = false
 					}
 				}
 			}
@@ -253,6 +262,7 @@ func (follower *follower) listen(request proto.Request, stop <-chan os.Signal) (
 }
 
 func (follower *follower) show(event proto.Event) *proto.Run {
+	follower.heard = true
 	switch {
 	case event.Log != nil:
 		follower.offset = event.Offset
@@ -284,6 +294,10 @@ func (follower *follower) conclude(run proto.Run) (int, error) {
 	if run.Outcome == proto.Passed {
 		follower.terminal.note("run %d passed %s", run.ID, used)
 		return 0, nil
+	}
+	if run.Outcome == proto.Broken && follower.job != nil {
+		follower.terminal.note("not on the worker: run %d couldn't start: %s", run.ID, run.Problem)
+		return RunHere, nil
 	}
 	if run.Started.IsZero() {
 		used = "before it started"

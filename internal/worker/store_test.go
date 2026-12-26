@@ -48,6 +48,29 @@ func TestForgetsOldRunsWithTheirCode(t *testing.T) {
 	}
 }
 
+func TestTheMostImportantClientSetsThePriority(t *testing.T) {
+	worker, err := New(Settings{Name: "heavylane-priority-test", Root: t.TempDir(), Capacity: queue.Capacity{CPUs: 1, Memory: 1}, Keep: time.Hour})
+	if err != nil {
+		t.Skip("needs a systemd user session")
+	}
+	if _, err := worker.ensureRepository("shop", "sha1"); err != nil {
+		t.Fatal(err)
+	}
+	job := proto.Job{Project: "shop", Ref: "refs/heavylane/first", CPUs: 1, Memory: 1, Priority: proto.Low}
+	first, err := worker.submit(job, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Ref, job.Priority = "refs/heavylane/second", proto.High
+	second, err := worker.submit(job, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != first || first.Job.Priority != proto.High {
+		t.Errorf("run %d with priority %s, want run 1 with high", second.ID, second.Job.Priority)
+	}
+}
+
 func run(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", args...)

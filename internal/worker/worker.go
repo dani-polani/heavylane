@@ -66,7 +66,10 @@ func New(settings Settings) (*Worker, error) {
 		name: settings.Name, root: settings.Root, capacity: settings.Capacity, keep: settings.Keep, started: time.Now(),
 		changed: make(chan struct{}), runs: map[int]*tracked{}, lanes: map[int]bool{},
 	}
-	for _, folder := range []string{"repos", "lanes", "runs"} {
+	if err := checkSystemd(); err != nil {
+		return nil, err
+	}
+	for _, folder := range []string{"repos", "lanes", "runs", "trash"} {
 		if err := os.MkdirAll(filepath.Join(worker.root, folder), 0o700); err != nil {
 			return nil, err
 		}
@@ -87,6 +90,7 @@ func New(settings Settings) (*Worker, error) {
 
 // Schedule starts waiting runs as room appears. It never returns.
 func (worker *Worker) Schedule() {
+	go worker.emptyTrash()
 	var pruned time.Time
 	for {
 		now := time.Now()
@@ -233,24 +237,25 @@ func (worker *Worker) perform(run *tracked, lane int) (proto.Outcome, int, strin
 	case err != nil && !errors.As(err, &stopped):
 		return broken(err)
 	}
-	worker.keepArtifacts(run, folder)
+	lost := ""
+	if err := worker.keepArtifacts(run, folder); err != nil {
+		lost = fmt.Sprintf("; its artifacts are lost: %v", err)
+	}
 	switch {
 	case outOfTime:
-		return proto.TimedOut, 124, fmt.Sprintf("stopped at its time limit, %s", job.Timeout)
+		return proto.TimedOut, 124, fmt.Sprintf("stopped at its time limit, %s", job.Timeout) + lost
 	case outOfMemory:
-		return proto.OutOfMem, max(exit, 1), fmt.Sprintf("ran out of its memory, %s", config.FormatSize(job.Memory))
+		return proto.OutOfMem, max(exit, 1), fmt.Sprintf("ran out of its memory, %s", config.FormatSize(job.Memory)) + lost
 	}
-	return proto.Failed, exit, fmt.Sprintf("exit code %d", exit)
+	return proto.Failed, exit, fmt.Sprintf("exit code %d", exit) + lost
 }
 
-func (worker *Worker) keepArtifacts(run *tracked, folder string) {
+func (worker *Worker) keepArtifacts(run *tracked, folder string) error {
 	found, err := archive(folder, run.Job.Artifacts, worker.archivePath(run.ID))
-	if err != nil {
-		log.Printf("run %d: keep its artifacts: %v", run.ID, err)
-	}
 	worker.mutex.Lock()
 	run.HasArtifacts = found
 	worker.mutex.Unlock()
+	return err
 }
 
 // submit queues a job, or finds the run that answers for it: the one an earlier try of the same client
@@ -264,6 +269,7 @@ func (worker *Worker) submit(job proto.Job, again bool) (*tracked, error) {
 		}
 	}
 	if known := worker.answering(job.Key()); known != nil && !again {
+		worker.raise(known, job.Priority)
 		return known, worker.discard(job)
 	}
 	if !worker.capacity.Holds(job) {
@@ -281,6 +287,15 @@ func (worker *Worker) submit(job proto.Job, again bool) (*tracked, error) {
 	worker.runs[run.ID] = run
 	worker.wake()
 	return run, nil
+}
+
+// raise lets a run that still waits go as early as the most important client who wants it. The caller
+// holds the mutex.
+func (worker *Worker) raise(run *tracked, priority proto.Priority) {
+	if run.State == proto.Waiting && priority > run.Job.Priority {
+		run.Job.Priority = priority
+		worker.changedNow(run)
+	}
 }
 
 func (worker *Worker) tooBig(job proto.Job) error {

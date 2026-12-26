@@ -26,11 +26,16 @@ const WorkerVariable = "HEAVYLANE_WORKER"
 // LoadClient reads ~/.config/heavylane/config.toml. No file means no worker.
 func LoadClient() (Client, error) {
 	client := Client{Command: ".local/bin/heavylane"}
-	folder, err := os.UserConfigDir()
-	if err != nil {
-		return Client{}, err
+	// The same place on every system. os.UserConfigDir has another one for macOS.
+	folder := os.Getenv("XDG_CONFIG_HOME")
+	if folder == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return Client{}, err
+		}
+		folder = filepath.Join(home, ".config")
 	}
-	err = decode(filepath.Join(folder, "heavylane", "config.toml"), &client)
+	err := decode(filepath.Join(folder, "heavylane", "config.toml"), &client)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Client{}, err
 	}

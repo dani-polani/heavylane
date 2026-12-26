@@ -13,7 +13,8 @@ Many projects wrap this in a script of their own. Use the project's script when 
 
 - **What runs.** The files as they are on disk now, uncommitted changes and new files included.
   Files git ignores, such as `.env`, stay here. You can go on editing while the check runs: it has
-  its own copy.
+  its own copy. That copy is a single commit without your history, branches or uncommitted changes, so
+  a check that asks git what changed finds nothing there. Run such a check here.
 - **What you see.** The command's output, as if it ran here, and its exit code. What the command writes
   to stderr comes on stdout with the rest. Heavylane's own words go to stderr and start with
   `heavylane:`.
@@ -37,9 +38,9 @@ Many projects wrap this in a script of their own. Use the project's script when 
 | Code | Meaning |
 | --- | --- |
 | the command's own | the check ran. A command that itself exits with 75 is reported as 1. |
-| 1 | also a mistake in `.heavylane.toml`, which is said on stderr |
+| 1 | also: a mistake in `.heavylane.toml`, or somebody cancelled the run. Stderr says which. |
 | 124 | stopped at its time limit |
-| 75 | the worker didn't take it: it can't be reached, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
+| 75 | the worker didn't take it: it can't be reached, it couldn't start the run, it has less than the check wants, or the settings don't send this command there. Run it here, the way the project does: its script does so by itself. Without a script, check that the command is spelled as in `.heavylane.toml`. |
 | 130 | stopped by you |
 
 ## Look at the queue
@@ -66,13 +67,15 @@ prepare = "npm ci --prefer-offline"
 # What a failed run sends back. Name places only the checks write, ignored by git: both sides empty
 # them before they fill them.
 artifacts = ["test-results"]
-# Variables taken from the client's environment.
+# Variables taken from the client's environment. The worker remembers them with the run, for three days
+# unless told otherwise, and `heavylane list --json` shows them.
 pass_env = ["SPEC"]
 # Commands that change files here never go to the worker, even when a check below matches them.
 here = '.* (--fix|--update)( .*)?'
 
 [env]
-# Runs go side by side, each in a lane: a checkout and a block of 100 ports of its own.
+# Runs go side by side, each in a lane: a checkout and a block of 100 ports of its own. The prepare
+# script takes the same placeholders. After a dollar sign, as in ${port}, they are the shell's.
 APP_PORT = "{port}"
 DATABASE_PORT = "{port+90}"
 DATABASE_CONTAINER = "shop-db-{lane}"

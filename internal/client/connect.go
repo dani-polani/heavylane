@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,13 +39,16 @@ type refused struct{ reason string }
 
 func (err refused) Error() string { return err.reason }
 
+// sshCommand asks nothing, and notices within a minute that the other side is gone.
+var sshCommand = []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
+
 func link(settings config.Client) (*exec.Cmd, error) {
 	if settings.Local() {
 		program, err := os.Executable()
 		return exec.Command(program, "connect"), err
 	}
-	return exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "--", settings.Worker, settings.Command+" connect"), nil
+	ssh := append(slices.Clone(sshCommand), "-T", "--", settings.Worker, settings.Command+" connect")
+	return exec.Command(ssh[0], ssh[1:]...), nil
 }
 
 func connect(settings config.Client, request proto.Request) (*connection, error) {

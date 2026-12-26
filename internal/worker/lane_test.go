@@ -13,6 +13,7 @@ func TestPlaceholdersInSettings(t *testing.T) {
 		"localhost:{port+90}/{lane}":  "localhost:21290/2",
 		"--jobs={cpus}":               "--jobs=6",
 		`{"json": "{other} ${HOME}"}`: `{"json": "{other} ${HOME}"}`,
+		"port=5; echo ${port}":        "port=5; echo ${port}",
 	} {
 		if got := expand(text, 2, job); got != want {
 			t.Errorf("%q became %q, want %q", text, got, want)

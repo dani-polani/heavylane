@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -95,9 +96,28 @@ func (scope *scope) forget() {
 	_ = exec.Command("systemctl", "--user", "reset-failed", scope.unit).Run()
 }
 
-// stopAll ends the runs a worker before this one left behind.
+// stopAll ends the runs a worker before this one left behind, and lets go of their names.
 func stopAll(worker string) error {
-	return exec.Command("systemctl", "--user", "stop", worker+"-run-*.scope").Run()
+	runs := worker + "-run-*.scope"
+	return errors.Join(exec.Command("systemctl", "--user", "stop", runs).Run(), exec.Command("systemctl", "--user", "reset-failed", runs).Run())
+}
+
+// oldestSystemd is the first that takes an OOMPolicy for a scope.
+const oldestSystemd = 253
+
+func checkSystemd() error {
+	output, err := exec.Command("systemctl", "--version").Output()
+	if err != nil {
+		return fmt.Errorf("the worker needs systemd: %w", err)
+	}
+	var version int
+	if _, err := fmt.Sscanf(string(output), "systemd %d", &version); err != nil {
+		return fmt.Errorf("systemctl --version says %q: %w", output, err)
+	}
+	if version < oldestSystemd {
+		return fmt.Errorf("the worker needs systemd %d or later, and this is %d", oldestSystemd, version)
+	}
+	return nil
 }
 
 // measure reads what the run has used so far. The kernel's counters go with the scope, so it is
