@@ -37,7 +37,8 @@ function scatter(seed) {
   return value - Math.floor(value)
 }
 
-export function drawSky(canvas, beat, live) {
+// drawSky shows the hour, and the worker's house with the runs that wait in line before it.
+export function drawSky(canvas, beat, busy, waiting) {
   const now = new Date()
   const phase = phaseOf(now.getHours())
   const sky = skies[phase]
@@ -74,7 +75,8 @@ export function drawSky(canvas, beat, live) {
   brush.fillStyle = '#2f7a45'
   brush.fillRect(0, ground, width, height)
   brush.drawImage(images.shed, shed, ground - images.shed.height + 2)
-  if (live?.running.length) smoke(brush, shed + 5, ground - 14, beat)
+  if (busy) smoke(brush, shed + 5, ground - 14, beat)
+  line(brush, shed - 3, ground + 4, beat, waiting)
   canvas.parentElement.style.setProperty('--sky-ink', sky.ink)
   canvas.parentElement.style.setProperty('--sky-shadow', sky.shadow)
 }
@@ -86,6 +88,36 @@ function hills(brush, width, ground, color, high, often, seed) {
     brush.fillRect(x, ground - top, 1, top)
   }
 }
+
+// line puts the next one to start closest to the house. The carts stay out of it when they don't all fit.
+function line(brush, end, y, beat, waiting) {
+  const animalWidth = 17
+  const carts = waiting.length * (animalWidth + cartWidth + 3) <= end
+  let x = end
+  waiting.forEach((run, at) => {
+    x -= animalWidth
+    if (x < 0) return
+    const picture = run.tired ? run.animal.asleep : run.animal.rest
+    // Now and then one of them stretches.
+    const up = !run.tired && (beat + at * 13) % 40 < 2 ? 1 : 0
+    brush.drawImage(picture, x, y - picture.height - up)
+    if (run.tired) snore(brush, x, y, beat, at)
+    if (!carts) return
+    x -= cartWidth + 1
+    drawCart(brush, x, y, cratesFor(run.cores), run.color, 0)
+    x -= 2
+  })
+}
+
+function snore(brush, x, y, beat, seed) {
+  const breath = Math.floor(beat / 3 + seed * 4) % 12
+  if (breath >= 8) return
+  brush.globalAlpha = 1 - breath / 9
+  brush.drawImage(images.z, x + 14 + (breath % 2), y - 14 - breath)
+  brush.globalAlpha = 1
+}
+
+const cratesFor = (cores) => Math.min(mostCrates, Math.max(1, Math.ceil(cores / 2)))
 
 function smoke(brush, x, y, beat) {
   brush.fillStyle = '#fff6dd'
@@ -132,8 +164,7 @@ export function drawLane(canvas, beat, run) {
   const way = run.outcome === 'passed' ? 1 : Math.min(run.done, nearly)
   const x = Math.round(2 + way * (flag - long - 3))
   const step = over ? 0 : beat % 2
-  const crates = Math.min(mostCrates, Math.max(1, Math.ceil(run.cores / 2)))
-  drawCart(brush, x, ground + 1, crates, run.color, step)
+  drawCart(brush, x, ground + 1, cratesFor(run.cores), run.color, step)
   const head = x + cartWidth + 2
   brush.fillStyle = '#2a1b22'
   brush.fillRect(x + cartWidth - 1, ground - 4, 4, 1)
@@ -168,12 +199,7 @@ export function drawIdle(canvas, beat, animals) {
     const side = at % 2 ? 1 : -1
     const x = middle - 8 + side * (18 + Math.floor(at / 2) * 23)
     brush.drawImage(animal.asleep, x, low - animal.asleep.height)
-    const breath = Math.floor(beat / 3 + at * 4) % 12
-    if (breath < 8) {
-      brush.globalAlpha = 1 - breath / 9
-      brush.drawImage(images.z, x + 14 + (breath % 2), low - 14 - breath)
-      brush.globalAlpha = 1
-    }
+    snore(brush, x, low, beat, at)
   })
 }
 

@@ -94,10 +94,10 @@ you are logged out. To remove it: `systemctl --user disable --now heavylane`, th
 `heavylane list` prints the queue. `heavylane board` shows it as a page, at <http://localhost:7357> for as
 long as the command runs:
 
-![Three checks as animals that pull crates to a flag, two more waiting below](docs/board.png)
+![Three checks as animals that pull crates to a flag, two more waiting in line at a house](docs/board.png)
 
 Each project has its animal, and a crate stands for two cores. The animal reaches the flag about when
-such a check usually ends. Further down are the latest runs, and for today, a week, a month and all time
+such a check usually ends. Those that wait stand in line at the house. Further down are the latest runs, and for today, a week, a month and all time
 how many checks each project ran, how long they took and how long they waited:
 
 ![A chart of the time in checks by day, and a table of checks for each project](docs/board-statistics.png)

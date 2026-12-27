@@ -92,6 +92,7 @@ function showSummary() {
   if (running.length) words.push(`${count(running.length, 'check runs', 'checks run')}`)
   if (waiting.length) words.push(`${waiting.length} ${waiting.length === 1 ? 'waits' : 'wait'}`)
   let text = words.join(', ') || 'The queue is empty'
+  if (waiting.length) text += `: ${[...new Set(waiting.map((run) => run.job.check))].join(', ')}`
   if (problem) text = 'No word from the worker'
   else if (!ready) text = 'Connecting to the worker'
   if ($('summary').textContent !== text) $('summary').textContent = text
@@ -186,6 +187,8 @@ function showLanes() {
 
 function showWaiting() {
   $('queue').hidden = !live.waiting.length
+  const left = (all, of) => Math.max(0, live.running.reduce((rest, run) => rest - of(run), all))
+  $('left').textContent = `${count(left(live.host.cpus, (run) => run.job.cpus), 'core')} and ${size(left(live.host.memory, (run) => run.job.memory))} free`
   $('waiting').replaceChildren(...live.waiting.map((run) => {
     const words = element('div', '', element('h3', '', run.job.check), projectName(run.job.project), element('span', 'branch', run.job.label))
     if (run.job.priority !== 'normal') words.append(element('span', 'tag', `${run.job.priority} priority`))
@@ -377,7 +380,7 @@ function show() {
   showSummary()
   once('meters', [live.host, live.projects, live.running.map((run) => [run.id, run.cores])], showMeters)
   showLanes()
-  once('waiting', [live.projects, live.waiting], showWaiting)
+  once('waiting', [live.projects, live.host, live.waiting, live.running.map((run) => run.id)], showWaiting)
   once('finished', [live.projects, live.host, live.finished.map((run) => run.id)], showFinished)
   $('soil').hidden = !live.finished.length
   once('statistics', [live.projects, periods], showStatistics)
@@ -410,13 +413,17 @@ setInterval(() => {
 // The pictures move eight times a second, and not at all for those who asked for no motion.
 const still = window.matchMedia('(prefers-reduced-motion: reduce)')
 const frame = 1000 / 8
+// tiring is how many seconds in the line put an animal to sleep.
+const tiring = 300
 let last = -frame
 function draw(now) {
   requestAnimationFrame(draw)
   if (now - last < frame) return
   last = now
   const beat = still.matches ? 0 : Math.floor(now / frame)
-  drawSky($('sky'), beat, live)
+  drawSky($('sky'), beat, Boolean(live?.running.length), (live?.waiting ?? []).map((run) => ({
+    animal: animalOf(place(run.job.project)), color: colorOf(run.job.project), cores: run.job.cpus, tired: since(run.queued) > tiring,
+  })))
   drawEdge($('edge'))
   if (!live) return
   for (const lane of lanes.values()) {
