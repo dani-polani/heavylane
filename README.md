@@ -28,6 +28,7 @@ heavylane: run 41 passed in 8m43s, using up to 9.8G of 12G
   dependencies and caches stay warm.
 - **Doesn't repeat itself.** A command that already passed on the same files answers at once.
 - **Survives a lost connection and a restart** of the worker.
+- **Shows what it does**, on a [page](#watch-it) with the queue and the statistics of every project.
 
 The worker, which keeps the queue, is a service of your user. It listens on a socket only that user
 can open, and clients on other machines reach it through `ssh`. There is no server to expose, no
@@ -87,6 +88,25 @@ Containers a check starts live outside its limits, so leave room for them as wel
 The installer makes a systemd service of your user and turns on lingering, which keeps it running when
 you are logged out. To remove it: `systemctl --user disable --now heavylane`, then delete
 `~/.local/share/heavylane`, `~/.config/heavylane` and `~/.local/bin/heavylane` on the worker.
+
+## Watch it
+
+`heavylane list` prints the queue. `heavylane board` shows it as a page, at <http://localhost:7357> for as
+long as the command runs:
+
+![Three checks as animals that pull crates to a flag, two more waiting below](docs/board.png)
+
+Each project has its animal, and a crate stands for two cores. The animal reaches the flag about when
+such a check usually ends. Further down are the latest runs, and for today, a week, a month and all time
+how many checks each project ran, how long they took and how long they waited:
+
+![A chart of the time in checks by day, and a table of checks for each project](docs/board-statistics.png)
+
+The worker drops a run's code and output after three days (`--keep`). What ran, when, for how long and
+how it ended stays in `~/.local/share/heavylane/history.jsonl` on the worker, a few hundred bytes a run.
+To start the statistics anew, delete that file and restart the worker.
+
+The page opens only on the machine where the command runs, and nothing on it changes the queue.
 
 ## In a script or a hook
 
@@ -149,4 +169,5 @@ need a systemd user session. They are skipped without one.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The board's fonts, Pixelify Sans and VT323, are under the SIL Open Font License, which
+lies beside them in `internal/board/page`.

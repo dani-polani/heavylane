@@ -1,0 +1,135 @@
+@font-face { font-family: 'Pixelify Sans'; src: url(PixelifySans.woff2); font-weight: 400 700; }
+@font-face { font-family: VT323; src: url(VT323.woff2); }
+
+/* The page goes from the sky, which is now, down into the ground, which is the past. */
+:root {
+  color-scheme: dark;
+  --cream: #fff3d6;
+  --sand: #d9bd98;
+  --ink: #2a1b22;
+  --grass: #2f7a45;
+  --soil: #33231d;
+  --clay: #453027;
+  --root: #6b4a3a;
+  --good: #7fdc6a;
+  --bad: #ff8166;
+  --sky-ink: var(--cream);
+  --sky-shadow: transparent;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+html { background: var(--soil); }
+body { margin: 0; color: var(--cream); font: 20px/1.25 VT323, ui-monospace, monospace; overflow-x: clip; }
+canvas { display: block; image-rendering: pixelated; }
+/* Pixelify Sans is for the page's own headings: its digits are hard to tell apart. */
+h1, h2 { font-family: 'Pixelify Sans', VT323, monospace; font-weight: 600; line-height: 1.1; }
+h3 { font-weight: 400; line-height: 1; }
+h1 { margin: 0; font-size: 52px; }
+h2 { margin: 0; font-size: 32px; }
+h3 { margin: 0; font-size: 30px; }
+p, dl, dd, ol, ul, figure { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+[hidden] { display: none !important; }
+
+.wide { width: 100%; max-width: 1280px; margin-inline: auto; padding-inline: max(4vw, 16px); }
+.scroll { overflow-x: auto; }
+.dim { color: var(--sand); }
+
+button {
+  font: inherit; color: var(--cream); background: var(--clay); border: 0; padding: 6px 14px; cursor: pointer;
+  box-shadow: 0 -4px 0 var(--root), 0 4px 0 #20140f, -4px 0 0 var(--root), 4px 0 0 #20140f;
+}
+button:hover { background: var(--root); }
+button[aria-pressed=true] { background: var(--cream); color: var(--ink); }
+:focus-visible { outline: 4px solid #ffd95a; outline-offset: 4px; }
+
+/* The sky */
+header { position: relative; background: #7cc4ff; color: var(--sky-ink); text-shadow: 2px 2px 0 var(--sky-shadow); }
+#sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+header .wide { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 48px; padding-block: 28px 116px; }
+#summary { font-size: 26px; }
+#meters { display: grid; gap: 10px; width: min(100%, 460px); }
+#meters > div { display: grid; gap: 4px; }
+#meters dt { display: flex; justify-content: space-between; gap: 24px; }
+.blocks { display: flex; gap: 2px; padding: 4px; background: var(--ink); }
+.blocks i { flex: 1; height: 16px; background: #4d3a44; box-shadow: inset 0 -4px 0 #0003, inset 0 4px 0 #fff3; }
+.blocks i.free { box-shadow: none; }
+
+/* The grass */
+#grass { background: var(--grass); padding-block: 16px 28px; display: grid; gap: 20px; }
+#problem span { display: block; background: var(--ink); padding: 10px 14px; box-shadow: -6px 0 0 var(--bad); overflow-wrap: anywhere; }
+#problem span::first-letter { text-transform: uppercase; }
+#lanes { display: grid; gap: 10px; }
+.lane .words { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 20px; }
+.lane .numbers { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0 20px; }
+.lane > canvas { width: 100%; margin-top: -26px; }
+.command { flex-basis: 100%; font: inherit; color: #b4d9b2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch { overflow-wrap: anywhere; }
+.tag { font-size: 18px; padding: 0 8px; background: var(--ink); }
+
+#waiting { display: grid; gap: 8px; margin-top: 10px; }
+#waiting li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; align-items: center; background: #1f5a34; padding: 8px 14px; }
+#waiting li > div { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: baseline; }
+.animal { height: auto; }
+
+#edge { width: 100%; height: 32px; }
+
+/* The ground */
+#soil { padding-block: 24px 72px; }
+.name { display: inline-flex; align-items: center; gap: 10px; }
+.dot { flex: none; width: 12px; height: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; color: var(--sand); padding: 6px 18px 6px 0; white-space: nowrap; }
+td { padding: 6px 18px 6px 0; border-top: 2px solid var(--clay); white-space: nowrap; vertical-align: top; }
+th:last-child, td:last-child { padding-right: 0; }
+td.free { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
+.number { text-align: right; }
+.result { display: inline-flex; align-items: center; gap: 8px; }
+.result canvas { width: 18px; }
+#finished { margin-top: 10px; }
+#finished tbody tr.run { cursor: pointer; }
+#finished tbody tr.run:hover td { background: var(--clay); }
+#finished .run button { background: none; box-shadow: none; padding: 0; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+#finished .detail td { border: 0; white-space: normal; padding: 4px 14px 14px; background: var(--clay); }
+#finished .detail code { font: inherit; overflow-wrap: anywhere; }
+#more { margin: 16px 4px 0; }
+
+.heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; margin-top: 64px; }
+#periods { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px; }
+#totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 20px 28px; margin-top: 24px; }
+#totals div { display: flex; flex-direction: column-reverse; }
+#totals dt { color: var(--sand); }
+#totals dd { font-size: 48px; line-height: 1; }
+
+figure { margin-top: 36px; }
+figcaption { font-size: 22px; }
+#legend { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 6px; }
+#chart { position: relative; margin-top: 26px; padding-left: 52px; }
+#chart .plot { position: relative; height: 200px; display: flex; gap: 2px; border-bottom: 4px solid var(--root); }
+#chart .line { position: absolute; left: -52px; right: 0; border-top: 2px solid var(--clay); }
+#chart .line span { position: absolute; top: -13px; background: var(--soil); padding-right: 8px; color: var(--sand); }
+#chart .column { position: relative; flex: 1; display: flex; flex-direction: column-reverse; align-items: center; gap: 2px; background: none; box-shadow: none; padding: 0; cursor: default; }
+#chart .column:hover { background: #fff1; }
+#chart .column i { display: block; width: min(100%, 36px); flex: none; box-shadow: inset 0 4px 0 #fff3; }
+#chart .days { display: flex; gap: 2px; color: var(--sand); }
+#chart .days span { flex: 1; text-align: center; white-space: nowrap; overflow: visible; }
+
+#projects { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 32px; margin-top: 44px; }
+.project { background: var(--clay); padding: 18px 20px; box-shadow: 0 -6px 0 var(--color); }
+.project header { all: unset; display: flex; align-items: end; gap: 16px; }
+.project .big { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-block: 14px 12px; font-size: 40px; line-height: 1; }
+.project .big small { display: block; font-size: 20px; line-height: 1.2; color: var(--sand); }
+.project td { border-color: var(--root); }
+.project th, .project td { padding-right: 14px; }
+.project th:last-child, .project td:last-child { padding-right: 0; }
+
+#tip { position: fixed; z-index: 2; background: var(--cream); color: var(--ink); padding: 8px 12px; pointer-events: none; box-shadow: 4px 4px 0 #0006; }
+#tip div { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#tip div i { width: 16px; height: 4px; }
+
+@media (max-width: 700px) {
+  h1 { font-size: 40px; }
+  #waiting li { grid-template-columns: 52px minmax(0, 1fr); }
+  #waiting li > :last-child { grid-column: 2; }
+  .lane .numbers { margin-left: 0; }
+}

@@ -46,6 +46,15 @@ func (worker *Worker) save(run proto.Run) error {
 
 // load reads the runs of the worker before this one. Those it didn't finish go back to waiting.
 func (worker *Worker) load() error {
+	recorded := map[int]bool{}
+	err := worker.history(func(run proto.Run) error {
+		recorded[run.ID] = true
+		worker.last = max(worker.last, run.ID)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(filepath.Join(worker.root, "runs"))
 	if err != nil {
 		return err
@@ -57,7 +66,7 @@ func (worker *Worker) load() error {
 			continue
 		}
 		worker.last = max(worker.last, id)
-		run := &tracked{left: time.Now()}
+		run := &tracked{left: time.Now(), recorded: recorded[id]}
 		content, err := os.ReadFile(filepath.Join(worker.folder(id), "run.json"))
 		if err == nil {
 			err = json.Unmarshal(content, &run.Run)
@@ -91,11 +100,18 @@ func (worker *Worker) note(run int, text string) error {
 	return err
 }
 
-// forget drops the runs that finished long ago, with the code pushed for them.
+// forget drops the runs that finished long ago, with the code pushed for them. The history keeps them in
+// brief.
 func (worker *Worker) forget(now time.Time) error {
 	for _, run := range worker.runs {
 		if run.State != proto.Finished || now.Sub(run.Finished) <= worker.keep {
 			continue
+		}
+		if !run.recorded {
+			if err := worker.record(run.Run); err != nil {
+				return err
+			}
+			run.recorded = true
 		}
 		if err := os.RemoveAll(worker.folder(run.ID)); err != nil {
 			return err

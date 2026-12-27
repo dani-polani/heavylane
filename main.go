@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dani-polani/heavylane/internal/board"
 	"github.com/dani-polani/heavylane/internal/client"
 	"github.com/dani-polani/heavylane/internal/config"
 	"github.com/dani-polani/heavylane/internal/hook"
@@ -36,6 +37,9 @@ Where you work:
   heavylane list [--json] what runs, what waits, what finished last
   heavylane log <run>     show a run's output, following it if it still runs
   heavylane cancel <run>  stop a run
+  heavylane board [--port 7357]
+                          a page with the queue as it moves and statistics of
+                          every project, open while the command runs
   heavylane guide         how to use it, for people and coding agents
   heavylane hook          stop a coding agent that runs a check past the queue;
                           the agent calls it before each command
@@ -112,6 +116,13 @@ func dispatch(command string, args []string) (int, error) {
 	switch command {
 	case "list":
 		return 0, client.List(settings, len(args) > 0 && args[0] == "--json", terminal)
+	case "board":
+		flags := flag.NewFlagSet("board", flag.ExitOnError)
+		port := flags.Int("port", 7357, "where the page is, on this machine only")
+		if err := flags.Parse(args); err != nil {
+			return 2, err
+		}
+		return 1, board.Serve(settings, *port, terminal.Notes)
 	case "log", "cancel":
 		if len(args) != 1 {
 			return 2, fmt.Errorf("usage: heavylane %s <run>", command)

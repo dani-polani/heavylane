@@ -49,6 +49,10 @@ Many projects wrap this in a script of their own. Use the project's script when 
     heavylane list          # what runs, what waits, what finished last
     heavylane log 41        # a run's output, also while it runs
     heavylane cancel 41     # stop a run; only your own, others may be waiting for it
+    heavylane board         # the queue and statistics of every project, as a page for people
+
+The worker keeps a run's output for three days unless told otherwise. The board's statistics go back
+further: what ran, for how long and how it ended is kept for good, the command and the branch with it.
 
 ## Priorities
 

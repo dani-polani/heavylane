@@ -64,6 +64,8 @@ type tracked struct {
 	cancelled bool
 	// unsaved is set while the disk holds an older state of the run.
 	unsaved bool
+	// recorded is set once the history has the run.
+	recorded bool
 }
 
 func New(settings Settings) (*Worker, error) {
@@ -232,6 +234,9 @@ func (worker *Worker) perform(run *tracked, lane int) (proto.Outcome, int, strin
 			waiting = false
 		case <-time.After(500 * time.Millisecond):
 			scope.measure()
+			worker.mutex.Lock()
+			run.PeakMemory, run.CPUTime = scope.peak, scope.cpu
+			worker.mutex.Unlock()
 			if worker.isCancelled(run) {
 				scope.stop()
 			}

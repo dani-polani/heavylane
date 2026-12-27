@@ -69,6 +69,8 @@ func (client *client) answer() error {
 	case proto.OpList:
 		runs := worker.list()
 		return client.out.Encode(proto.Event{Runs: &runs})
+	case proto.OpFeed:
+		return client.feed()
 	}
 
 	worker.mutex.Lock()

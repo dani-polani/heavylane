@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -686,4 +690,62 @@ func TestSaysWhenACommandShouldRunHere(t *testing.T) {
 	alone := bench.start("", "bash", "-c", "echo hi")
 	alone.wait(t, 75)
 	alone.expect(t, "", "not on the worker", "the worker isn't running")
+}
+
+func TestTheBoardShowsTheQueueAndWhatTheWorkerForgot(t *testing.T) {
+	bench := newBench(t)
+	bench.stopWorker()
+	bench.capacity = append(bench.capacity, "--keep", "1s")
+	bench.startWorker()
+	bench.write(filepath.Join(bench.repository, "say.sh"), "echo hello", 0o600)
+	bench.start("", "bash", "say.sh").wait(t, 0)
+	bench.until("the run is forgotten", func() bool { return len(bench.refs()) == 0 })
+
+	port, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := port.Addr().(*net.TCPAddr)
+	port.Close()
+	board := exec.Command(bench.program, "board", "--port", strconv.Itoa(address.Port))
+	board.Env = bench.env
+	if err := board.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = board.Process.Kill(); _ = board.Wait() })
+
+	// look opens the page's stream and reads the first word of it, the queue as it is.
+	type live struct {
+		Problem                    string
+		Running, Waiting, Finished []struct{ ID int }
+	}
+	look := func() (now live) {
+		answer, err := http.Get(fmt.Sprintf("http://localhost:%d/events", address.Port))
+		if err != nil {
+			return live{}
+		}
+		defer answer.Body.Close()
+		lines := bufio.NewReader(answer.Body)
+		_, _ = lines.ReadString('\n')
+		line, _ := lines.ReadString('\n')
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &now); err != nil {
+			t.Fatalf("%v in %q", err, line)
+		}
+		return now
+	}
+	bench.until("the forgotten run is shown", func() bool { now := look(); return len(now.Finished) == 1 && now.Finished[0].ID == 1 })
+
+	gate := filepath.Join(bench.home, "gate")
+	long := bench.start("", "bash", "-c", fmt.Sprintf("until [ -e %s ]; do sleep 0.1; done", gate))
+	bench.until("the new run is shown", func() bool { now := look(); return len(now.Running) == 1 && now.Running[0].ID == 2 })
+
+	bench.stopWorker()
+	bench.until("the board misses the worker", func() bool { return look().Problem != "" })
+	bench.startWorker()
+	bench.write(gate, "", 0o600)
+	long.wait(t, 0)
+	bench.until("the board is back", func() bool {
+		now := look()
+		return now.Problem == "" && len(now.Finished) == 2 && len(now.Running) == 0
+	})
 }

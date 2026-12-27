@@ -33,6 +33,8 @@ const (
 	OpCancel Op = "cancel"
 	// OpList asks for every run the worker remembers.
 	OpList Op = "list"
+	// OpFeed asks for every run there ever was, in brief, then for each change as it happens.
+	OpFeed Op = "feed"
 	// OpArtifacts asks for the files a failed run left, as a gzipped tar.
 	OpArtifacts Op = "artifacts"
 )
@@ -53,7 +55,8 @@ type Request struct {
 	Offset   int64    `json:"offset,omitempty"`
 }
 
-// Job is one command to run on one state of a project's code, with what it may use.
+// Job is one command to run on one state of a project's code, with what it may use. What it leaves out on
+// the way is only what was never set: an empty list differs from none in its Key.
 type Job struct {
 	Project string `json:"project"`
 	// Check is the name of the check in the project's settings the command matched.
@@ -61,17 +64,17 @@ type Job struct {
 	// Label says whose run this is in lists: the branch it was sent from.
 	Label string `json:"label"`
 	// Commit holds the code, Ref names it on the worker, and Tree is the hash of its files alone.
-	Ref    string            `json:"ref"`
-	Commit string            `json:"commit"`
-	Tree   string            `json:"tree"`
-	Dir    string            `json:"dir"`
+	Ref    string            `json:"ref,omitzero"`
+	Commit string            `json:"commit,omitzero"`
+	Tree   string            `json:"tree,omitzero"`
+	Dir    string            `json:"dir,omitzero"`
 	Argv   []string          `json:"argv"`
-	Env    map[string]string `json:"env"`
+	Env    map[string]string `json:"env,omitzero"`
 	// Passed are the client's own variables. Placeholders in them are not the settings' and stay.
-	Passed map[string]string `json:"passed"`
+	Passed map[string]string `json:"passed,omitzero"`
 	// Prepare is a shell script run in the project's root before the command.
-	Prepare   string   `json:"prepare"`
-	Artifacts []string `json:"artifacts"`
+	Prepare   string   `json:"prepare,omitzero"`
+	Artifacts []string `json:"artifacts,omitzero"`
 
 	Priority Priority      `json:"priority"`
 	CPUs     int           `json:"cpus"`
@@ -145,6 +148,22 @@ type Run struct {
 	HasArtifacts bool          `json:"hasArtifacts,omitempty"`
 }
 
+// Brief is what stays of a run when its code, variables and log are gone: what ran, for how long and
+// what came of it.
+func (run Run) Brief() Run {
+	job := run.Job
+	run.Job = Job{Project: job.Project, Check: job.Check, Label: job.Label, Argv: job.Argv,
+		Priority: job.Priority, CPUs: job.CPUs, Memory: job.Memory, Timeout: job.Timeout}
+	return run
+}
+
+// Host is what the worker shares out among the runs, and how long it keeps a finished one.
+type Host struct {
+	CPUs   int           `json:"cpus"`
+	Memory int64         `json:"memory"`
+	Keep   time.Duration `json:"keep"`
+}
+
 // Event is one line of an answer. Exactly one field is set, apart from Offset beside Log.
 type Event struct {
 	Error string `json:"error,omitempty"`
@@ -159,9 +178,12 @@ type Event struct {
 	// Log is a piece of the run's output, and Offset the byte after it.
 	Log    []byte `json:"log,omitempty"`
 	Offset int64  `json:"offset,omitempty"`
-	// Runs answers OpList.
+	// Runs answers OpList, and OpFeed piece by piece.
 	Runs *[]Run `json:"runs,omitempty"`
-	// Artifacts is a piece of the archive; an event with Done ends it.
+	// Host begins the answer to OpFeed.
+	Host *Host `json:"host,omitempty"`
+	// Artifacts is a piece of the archive.
 	Artifacts []byte `json:"artifacts,omitempty"`
-	Done      bool   `json:"done,omitempty"`
+	// Done ends an archive, and in a feed the part that was there before it.
+	Done bool `json:"done,omitempty"`
 }

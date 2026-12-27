@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>heavylane</title>
+<link rel="icon" id="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="board.js"></script>
+</head>
+<body>
+<header>
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <div class="wide">
+    <div>
+      <h1>heavylane</h1>
+      <p id="summary" role="status"></p>
+    </div>
+    <dl id="meters" hidden></dl>
+  </div>
+</header>
+
+<main>
+  <section id="grass">
+    <p id="problem" class="wide" role="alert" hidden></p>
+    <div id="lanes"></div>
+    <div id="queue" class="wide" hidden>
+      <h2>Waiting</h2>
+      <ol id="waiting"></ol>
+    </div>
+  </section>
+
+  <canvas id="edge" aria-hidden="true"></canvas>
+
+  <section id="soil" class="wide" hidden>
+    <h2>Finished</h2>
+    <div class="scroll">
+      <table id="finished">
+        <thead><tr><th>Run</th><th>Result</th><th>Check</th><th>Branch</th><th>Took</th><th>Waited</th><th>Memory</th><th>Ended</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button id="more" type="button"></button>
+
+    <div class="heading">
+      <h2>Statistics</h2>
+      <div id="periods" role="group" aria-label="Period"></div>
+    </div>
+    <dl id="totals"></dl>
+    <figure>
+      <figcaption id="caption"></figcaption>
+      <ul id="legend"></ul>
+      <div id="chart"></div>
+    </figure>
+    <div id="projects"></div>
+  </section>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+</body>
+</html>
