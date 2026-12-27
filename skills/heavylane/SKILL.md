@@ -30,6 +30,9 @@ queue: it is for exit code 75 and for a user who wants the check here.
 When these files already passed the check, its earlier output comes back at once and counts as a run.
 `HEAVYLANE_AGAIN=1` before the project's own command runs it anew.
 
+A check runs on the files as they were when you started it. When heavylane says they changed after that,
+its result doesn't cover your later edits: run the check again before you report it.
+
 Read `heavylane guide` before you set a priority or connect a project. It also describes the settings
 file.
 

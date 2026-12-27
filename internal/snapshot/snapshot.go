@@ -50,20 +50,7 @@ func Take(dir string) (Snapshot, error) {
 		branch = "(no branch)"
 	}
 
-	private, err := os.MkdirTemp("", "heavylane-index-")
-	if err != nil {
-		return Snapshot{}, err
-	}
-	defer os.RemoveAll(private)
-	index := filepath.Join(private, "index")
-	if err := copyIndex(root, index); err != nil {
-		return Snapshot{}, err
-	}
-	env := []string{"GIT_INDEX_FILE=" + index}
-	if _, err := git(root, env, "add", "--all", "--sparse"); err != nil {
-		return Snapshot{}, err
-	}
-	tree, err := git(root, env, "write-tree")
+	tree, err := writeTree(root)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -78,6 +65,30 @@ func Take(dir string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return Snapshot{Root: root, Dir: filepath.Clean("./" + below), Branch: branch, Commit: commit, Tree: tree, Ref: "refs/heavylane/" + rand.Text()}, nil
+}
+
+// Changed tells whether the files are others now than when the snapshot was taken.
+func (snapshot Snapshot) Changed() (bool, error) {
+	tree, err := writeTree(snapshot.Root)
+	return tree != snapshot.Tree, err
+}
+
+// writeTree records the files as they are now and returns git's name for them.
+func writeTree(root string) (string, error) {
+	private, err := os.MkdirTemp("", "heavylane-index-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(private)
+	index := filepath.Join(private, "index")
+	if err := copyIndex(root, index); err != nil {
+		return "", err
+	}
+	env := []string{"GIT_INDEX_FILE=" + index}
+	if _, err := git(root, env, "add", "--all", "--sparse"); err != nil {
+		return "", err
+	}
+	return git(root, env, "write-tree")
 }
 
 // Holds tells whether the repository has files of its own at a path from its root: those git tracks,

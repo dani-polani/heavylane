@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,6 +287,45 @@ func TestRunsOnTheFilesAsTheyAreAndAnswersForThemAgain(t *testing.T) {
 	changed := bench.start("app", "bash", "say.sh")
 	changed.wait(t, 0)
 	changed.expect(t, "prepared\nbye lane 0 port 21005\n", "run 5 passed")
+}
+
+func TestSaysWhenTheFilesChangedMeanwhile(t *testing.T) {
+	const changed = "the files here changed after this check was started"
+	bench := newBench(t)
+	word, gate := filepath.Join(bench.repository, "word"), filepath.Join(bench.home, "gate")
+	bench.write(word, "hello", 0o600)
+	script := fmt.Sprintf("echo on; until [ -e %s ]; do sleep 0.1; done; mkdir -p results; echo trace >results/trace; cat word; exit ", gate)
+	for _, end := range []struct {
+		code int
+		says string
+	}{{0, "run 1 passed"}, {3, "run 2 failed"}} {
+		run := bench.start("", "bash", "-c", script+strconv.Itoa(end.code))
+		bench.until("the run works", func() bool { return strings.Contains(run.out.String(), "on\n") })
+		bench.write(word, fmt.Sprintf("bye %d", end.code), 0o600)
+		bench.write(gate, "", 0o600)
+		run.wait(t, end.code)
+		if !strings.Contains(run.notes.String(), end.says) || !strings.HasSuffix(run.notes.String(), changed+"; run it again to check them as they are now\n") {
+			t.Errorf("a run of files that changed said:\n%s", run.notes.String())
+		}
+		if err := os.Remove(gate); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Neither a file git ignores nor the artifacts of the run count, ignored or not.
+	bench.write(filepath.Join(bench.repository, ".gitignore"), "local\n", 0o600)
+	if err := os.RemoveAll(filepath.Join(bench.repository, "results")); err != nil {
+		t.Fatal(err)
+	}
+	run := bench.start("", "bash", "-c", script+"3")
+	bench.until("the run works", func() bool { return strings.Contains(run.out.String(), "on\n") })
+	bench.write(filepath.Join(bench.repository, "local"), "mine", 0o600)
+	bench.write(gate, "", 0o600)
+	run.wait(t, 3)
+	run.expect(t, "prepared\non\nbye 3", "what it left is in results")
+	if strings.Contains(run.notes.String(), changed) {
+		t.Errorf("a run of files that stayed the same said:\n%s", run.notes.String())
+	}
 }
 
 func TestTakesARepositoryThatHashesWithSHA256(t *testing.T) {

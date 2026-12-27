@@ -20,7 +20,8 @@ heavylane: run 41 passed in 8m43s, using up to 9.8G of 12G
 ## What it does
 
 - **Runs the files as they are.** A snapshot of the working folder goes over with `git push`,
-  uncommitted changes included. Your index and branches are not touched.
+  uncommitted changes included. Your index and branches are not touched. When the files change before
+  the run ends, you are told that its result is for the earlier ones.
 - **Holds every run to its limits.** Cores, memory and time are set per check. A run starts when its
   share is free, and everything it started is gone when it ends, browsers and servers too.
 - **Keeps runs apart.** Each has its own checkout and block of ports. Checkouts are reused, so

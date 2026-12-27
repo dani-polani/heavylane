@@ -113,7 +113,7 @@ func Run(settings config.Client, options Options, terminal Terminal) (int, error
 	if err != nil {
 		return here("%v", err)
 	}
-	follower := &follower{settings: settings, terminal: terminal, root: taken.Root, job: &job, run: run, counted: true}
+	follower := &follower{settings: settings, terminal: terminal, taken: taken, job: &job, run: run, counted: true}
 	code, err := follower.follow(request)
 	if refusal := (refused{}); errors.As(err, &refusal) && follower.run == 0 {
 		return here("%s", refusal.reason)
@@ -170,9 +170,9 @@ func Watch(settings config.Client, run int, terminal Terminal) (int, error) {
 type follower struct {
 	settings config.Client
 	terminal Terminal
-	// root is where the artifacts of a failed run go, and job is what was asked for. An onlooker has
-	// neither and gets no artifacts.
-	root    string
+	// taken is the files that were sent, and job is what was asked for. An onlooker has neither and gets
+	// no artifacts.
+	taken   snapshot.Snapshot
 	job     *proto.Job
 	run     int
 	offset  int64
@@ -314,24 +314,32 @@ func (follower *follower) show(event proto.Event) *proto.Run {
 }
 
 func (follower *follower) conclude(run proto.Run) (int, error) {
+	if run.Outcome == proto.Broken && follower.job != nil {
+		follower.terminal.note("not on the worker: run %d couldn't start: %s", run.ID, run.Problem)
+		return RunHere, nil
+	}
+	if follower.job != nil {
+		// Asked before the artifacts come, which would count as a change where git doesn't ignore them.
+		if changed, err := follower.taken.Changed(); err != nil {
+			defer follower.terminal.note("can't tell whether the files here changed meanwhile: %v", err)
+		} else if changed {
+			defer follower.terminal.note("the files here changed after this check was started; run it again to check them as they are now")
+		}
+	}
 	used := fmt.Sprintf("in %s, using up to %s of %s", span(run.Finished.Sub(run.Started)),
 		config.FormatSize(run.PeakMemory), config.FormatSize(run.Job.Memory))
 	if run.Outcome == proto.Passed {
 		follower.terminal.note("run %d passed %s", run.ID, used)
 		return 0, nil
 	}
-	if run.Outcome == proto.Broken && follower.job != nil {
-		follower.terminal.note("not on the worker: run %d couldn't start: %s", run.ID, run.Problem)
-		return RunHere, nil
-	}
 	if run.Started.IsZero() {
 		used = "before it started"
 	}
 	follower.terminal.note("run %d %s %s: %s", run.ID, run.Outcome, used, run.Problem)
 	if run.HasArtifacts && follower.job != nil {
-		if err := checkArtifacts(follower.root, follower.job.Artifacts); err != nil {
+		if err := checkArtifacts(follower.taken.Root, follower.job.Artifacts); err != nil {
 			follower.terminal.note("its artifacts stay on the worker: %v", err)
-		} else if err := fetchArtifacts(follower.settings, run, follower.job.Artifacts, follower.root); err != nil {
+		} else if err := fetchArtifacts(follower.settings, run, follower.job.Artifacts, follower.taken.Root); err != nil {
 			follower.terminal.note("its artifacts didn't come: %v", err)
 		} else {
 			follower.terminal.note("what it left is in %s", strings.Join(follower.job.Artifacts, ", "))
